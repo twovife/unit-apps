@@ -675,18 +675,19 @@ const DialogModal = ({ m, onClosed, rekening }) => {
   const [bagi, setBagi] = useState(null);
   useEffect(() => {
     if (!m) return;
-    setIsi({ payment_date: dayjs().format('YYYY-MM-DD'), nominal: '', rekening_id: rekening?.[0]?.id ?? '', notes: '' });
+    const periode = (m.periode_pilihan ?? []).find((p) => p.bawaan)?.nilai ?? dayjs().format('YYYY-MM');
+    setIsi({ periode, payment_date: dayjs().format('YYYY-MM-DD'), nominal: '', rekening_id: rekening?.[0]?.id ?? '', notes: '' });
     setFile(null);
     setGalat({});
     setBagi(null);
   }, [m]);
   const nominal = Number(isi.nominal) || 0;
   useEffect(() => {
-    if (!m || !nominal || !isi.payment_date) return setBagi(null);
+    if (!m || !nominal || !isi.payment_date || !isi.periode) return setBagi(null);
     const c = new AbortController();
     const t = setTimeout(() => {
       axios
-        .get(route('dashboard.kasir.modal.pratinjau'), { params: { nominal, payment_date: isi.payment_date }, signal: c.signal })
+        .get(route('dashboard.kasir.modal.pratinjau'), { params: { nominal, periode: isi.periode, payment_date: isi.payment_date }, signal: c.signal })
         .then(({ data }) => setBagi(data))
         .catch(() => {});
     }, 300);
@@ -694,7 +695,7 @@ const DialogModal = ({ m, onClosed, rekening }) => {
       clearTimeout(t);
       c.abort();
     };
-  }, [m, nominal, isi.payment_date]);
+  }, [m, nominal, isi.payment_date, isi.periode]);
   const simpan = async () => {
     setProses(true);
     const t = toast.loading('Mengunggah bukti…');
@@ -733,11 +734,34 @@ const DialogModal = ({ m, onClosed, rekening }) => {
                   {galat.nominal && <span className="text-xs text-red-600">{galat.nominal}</span>}
                 </div>
                 <div className="grid gap-1">
-                  <Label>Tanggal bayar</Label>
-                  <Input type="date" max={dayjs().format('YYYY-MM-DD')} value={isi.payment_date ?? ''} onChange={(e) => ubah('payment_date', e.target.value)} />
+                  <Label>Tanggal transfer</Label>
+                  <Input
+                    type="date"
+                    min={isi.periode ? `${isi.periode}-01` : undefined}
+                    max={dayjs().format('YYYY-MM-DD')}
+                    value={isi.payment_date ?? ''}
+                    onChange={(e) => ubah('payment_date', e.target.value)}
+                  />
                 </div>
               </div>
               {galat.payment_date && <span className="text-xs text-red-600">{galat.payment_date}</span>}
+              <div className="grid gap-1">
+                <Label>Masuk setoran bulan</Label>
+                <div className="flex gap-2">
+                  {(m.periode_pilihan ?? []).map((p) => (
+                    <Button
+                      key={p.nilai}
+                      type="button"
+                      size="sm"
+                      variant={isi.periode === p.nilai ? 'default' : 'outline'}
+                      onClick={() => ubah('periode', p.nilai)}
+                    >
+                      {p.label}
+                    </Button>
+                  ))}
+                </div>
+                {galat.periode && <span className="text-xs text-red-600">{galat.periode}</span>}
+              </div>
               {nominal > 0 && bagi && (
                 <div className="p-2 text-sm rounded-md bg-slate-50">
                   {bagi.rincian.map((p) => (

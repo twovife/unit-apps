@@ -15,7 +15,8 @@ use Illuminate\Support\Facades\DB;
  *  - Tempo 3 bulan: bulan ke-1..3 jasa & pokok belum wajib; wajib mulai bulan ke-4
  *    (selisih bulan kalender >= 3; pinjam Juni -> wajib September). Pinjaman tempo yang
  *    kebagian uang tetap kena jasa 2% (tidak wajib, ditarik kalau dibayar).
- *  - Jasa yang sudah dibayar di bulan itu mengurangi kewajiban (bayar 2x sebulan tidak dobel).
+ *  - Jasa yang sudah dibayar untuk periode itu mengurangi kewajiban (bayar 2x sebulan tidak dobel).
+ *  - Bulan bayar = kolom `periode` (masuk setoran bulan), bukan bulan tanggal transfer.
  *  - Satu nominal kasir (satu slip) untuk SEMUA pinjaman kantor, lihat alokasi().
  * jenis: modal_awal (modal awal kantor goro) / pinjaman_modal.
  */
@@ -74,13 +75,18 @@ class JasaModal
         $awal = Carbon::parse($tanggal)->startOfMonth()->toDateString();
         $akhir = Carbon::parse($tanggal)->endOfMonth()->toDateString();
         $sampai = Carbon::parse($sampai ?? $akhir)->toDateString();
+        $bulan = substr($awal, 0, 7);
 
+        // Bulan bayar = `periode` ("masuk setoran bulan", mas 2026-11-30), bukan bulan
+        // tanggal transfer: angsuran November yang ditransfer 2 Desember mengurangi sisa
+        // awal Desember dan menutup jasa November. Sisa sekarang = semua yang sudah
+        // ditransfer s/d $sampai ATAU berperiode s/d bulan ini.
         $bayar = DB::table('tb_capital_loan_payments')->whereIn('tb_capital_loan_id', $loans->pluck('id'))
             ->groupBy('tb_capital_loan_id')
             ->selectRaw('tb_capital_loan_id,
-                SUM(CASE WHEN payment_date < ? THEN amount_principal ELSE 0 END) pokok_sebelum,
-                SUM(CASE WHEN payment_date <= ? THEN amount_principal ELSE 0 END) pokok_sampai,
-                SUM(CASE WHEN payment_date BETWEEN ? AND ? THEN amount_jasa_modal ELSE 0 END) jasa_bulan', [$awal, $sampai, $awal, $akhir])
+                SUM(CASE WHEN periode < ? THEN amount_principal ELSE 0 END) pokok_sebelum,
+                SUM(CASE WHEN payment_date <= ? OR periode <= ? THEN amount_principal ELSE 0 END) pokok_sampai,
+                SUM(CASE WHEN periode = ? THEN amount_jasa_modal ELSE 0 END) jasa_bulan', [$bulan, $sampai, $bulan, $bulan])
             ->get()->keyBy('tb_capital_loan_id');
 
         $hasil = [];

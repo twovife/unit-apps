@@ -217,18 +217,24 @@ class PembayaranKantorController extends Controller
         abort_unless($this->bolehBayar($branch->id), 403, 'Input pembayaran untuk kasir, staf kontrol, pusat, dan superuser.');
         $data = $request->validate([
             'nominal' => ['required', 'integer', 'min:1'],
-            'payment_date' => ['required', 'date', 'before_or_equal:today'],
+            'periode' => ['required', 'in:' . implode(',', array_column(self::periodeModal(), 'nilai'))],
+            'payment_date' => ['required', 'date', 'before_or_equal:today', 'after_or_equal:' . (preg_match('/^\d{4}-\d{2}$/', (string) $request->input('periode')) ? $request->input('periode') . '-01' : 'today')],
             'rekening_id' => ['required', 'exists:rekening_tujuan,id,deleted_at,NULL'],
             'notes' => ['nullable', 'string', 'max:255'],
             'bukti' => array_merge(['required'], Unggahan::ATURAN),
-        ], ['payment_date.before_or_equal' => 'Tanggal bayar tidak boleh di masa depan.', 'rekening_id.required' => 'Pilih rekening tujuan.'] + Unggahan::pesan('bukti'));
+        ], [
+            'periode.in' => 'Masuk setoran bulan hanya bulan ini atau bulan lalu.',
+            'payment_date.before_or_equal' => 'Tanggal transfer tidak boleh di masa depan.',
+            'payment_date.after_or_equal' => 'Tanggal transfer tidak boleh sebelum bulan setorannya.',
+            'rekening_id.required' => 'Pilih rekening tujuan.',
+        ] + Unggahan::pesan('bukti'));
 
-        $periode = substr((string) $data['payment_date'], 0, 7);
-        if (DB::table('contribution_locks')->where('module', 'modal')->whereNull('branch_id')->where('period', $periode)->exists()) {
-            throw ValidationException::withMessages(['nominal' => "Pinjaman modal bulan {$periode} sudah dikunci kasir pusat."]);
+        $periode = $data['periode'];
+        if (self::modalTerkunci($periode)) {
+            throw ValidationException::withMessages(['periode' => "Pinjaman modal bulan {$periode} sudah dikunci kasir pusat."]);
         }
 
-        [$pinjaman, $info, $hasil] = $this->bagiModal($branch->id, (int) $data['nominal'], $data['payment_date']);
+        [$pinjaman, $info, $hasil] = $this->bagiModal($branch->id, (int) $data['nominal'], $periode, $data['payment_date']);
         if ($pinjaman->isEmpty()) {
             throw ValidationException::withMessages(['nominal' => 'Tidak ada pinjaman modal aktif.']);
         }
@@ -241,7 +247,7 @@ class PembayaranKantorController extends Controller
         $bukti = Unggahan::simpan($request->file('bukti'), 'modal-bukti', 'bukti');
         $slip = (string) \Illuminate\Support\Str::uuid();
 
-        DB::transaction(function () use ($info, $hasil, $data, $bukti, $slip) {
+        DB::transaction(function () use ($info, $hasil, $data, $bukti, $slip, $periode) {
             foreach ($hasil['bagian'] as $id => $b) {
                 DB::table('tb_capital_loan_payments')->insert([
                     'tb_capital_loan_id' => $id,
@@ -249,6 +255,7 @@ class PembayaranKantorController extends Controller
                     'amount_principal' => $b['pokok'],
                     'amount_jasa_modal' => $b['jasa'],
                     'payment_date' => $data['payment_date'],
+                    'periode' => $periode,
                     'rekening_id' => (int) $data['rekening_id'],
                     'notes' => $data['notes'] ?? null,
                     'created_by' => auth()->id(),
@@ -282,13 +289,12 @@ class PembayaranKantorController extends Controller
     private function bolehHapusModal(int $paymentId): bool
     {
         $p = DB::table('tb_capital_loan_payments as p')->join('tb_capital_loans as l', 'l.id', '=', 'p.tb_capital_loan_id')
-            ->where('p.id', $paymentId)->first(['p.payment_date', 'l.branch_id', ...(self::adaPindahSisa() ? ['p.pindah_ke'] : [])]);
+            ->where('p.id', $paymentId)->first(['p.periode', 'l.branch_id', ...(self::adaPindahSisa() ? ['p.pindah_ke'] : [])]);
         // Baris Pindah Sisa: hapus di sini meninggalkan pinjaman pindahan (sisa dobel).
         if (!$p || !empty($p->pindah_ke) || !$this->bolehBayar((int) $p->branch_id)) {
             return false;
         }
-        $periode = substr((string) $p->payment_date, 0, 7);
-        if (DB::table('contribution_locks')->where('module', 'modal')->whereNull('branch_id')->where('period', $periode)->exists()) {
+        if (self::modalTerkunci($p->periode)) {
             return false;
         }
         $terakhir = DB::table('tb_capital_loan_payments as p')->join('tb_capital_loans as l', 'l.id', '=', 'p.tb_capital_loan_id')
@@ -413,8 +419,8 @@ class PembayaranKantorController extends Controller
     {
         $branch = $this->kantor();
         abort_unless($this->bolehBayar($branch->id), 403);
-        $data = $request->validate(['nominal' => ['required', 'integer', 'min:0'], 'payment_date' => ['required', 'date']]);
-        [$pinjaman, $info, $hasil] = $this->bagiModal($branch->id, (int) $data['nominal'], $data['payment_date']);
+        $data = $request->validate(['nominal' => ['required', 'integer', 'min:0'], 'periode' => ['required', 'date_format:Y-m'], 'payment_date' => ['required', 'date']]);
+        [$pinjaman, $info, $hasil] = $this->bagiModal($branch->id, (int) $data['nominal'], $data['periode'], $data['payment_date']);
 
         return response()->json([
             'rincian' => $pinjaman->filter(fn($l) => isset($hasil['bagian'][$l->id]))->values()->map(fn($l) => [
@@ -426,15 +432,44 @@ class PembayaranKantorController extends Controller
         ]);
     }
 
-    /** @return array{0:\Illuminate\Support\Collection,1:array,2:array} pinjaman aktif, info JasaModal, alokasi */
-    private function bagiModal(int $branchId, int $nominal, string $tanggal): array
+    /**
+     * Jasa & tempo dihitung untuk bulan $periode (masuk setoran bulan); sisa pokok per
+     * tanggal transfer $tanggal.
+     *
+     * @return array{0:\Illuminate\Support\Collection,1:array,2:array} pinjaman aktif, info JasaModal, alokasi
+     */
+    private function bagiModal(int $branchId, int $nominal, string $periode, string $tanggal): array
     {
         $pinjaman = DB::table('tb_capital_loans')->where('branch_id', $branchId)->where('status', 'active')
             ->where('loan_date', '<=', $tanggal)
             ->orderBy('loan_date')->orderBy('id')->get(['id', 'amount', 'loan_date', 'source', 'jenis']);
-        $info = JasaModal::perPinjaman($pinjaman, $tanggal, $tanggal);
+        $info = JasaModal::perPinjaman($pinjaman, $periode . '-01', $tanggal);
 
         return [$pinjaman, $info, JasaModal::alokasi($pinjaman, $info, $nominal)];
+    }
+
+    private static function modalTerkunci(string $periode): bool
+    {
+        return DB::table('contribution_locks')->where('module', 'modal')->whereNull('branch_id')->where('period', $periode)->exists();
+    }
+
+    /**
+     * Pilihan "masuk setoran bulan": bulan ini, atau bulan lalu selama belum dikunci. Bawaan
+     * bulan lalu di minggu pertama (tanggal 1-7), selain itu bulan ini (mas 2026-11-30).
+     *
+     * @return array<int,array{nilai:string,label:string,bawaan:bool}>
+     */
+    private static function periodeModal(): array
+    {
+        $ini = now()->startOfMonth();
+        $lalu = $ini->copy()->subMonthNoOverflow();
+        $bisaLalu = !self::modalTerkunci($lalu->format('Y-m'));
+        $bawaanLalu = $bisaLalu && now()->day <= 7;
+
+        return array_values(array_filter([
+            $bisaLalu ? ['nilai' => $lalu->format('Y-m'), 'label' => $lalu->locale('id')->isoFormat('MMMM Y'), 'bawaan' => $bawaanLalu] : null,
+            ['nilai' => $ini->format('Y-m'), 'label' => $ini->locale('id')->isoFormat('MMMM Y'), 'bawaan' => !$bawaanLalu],
+        ]));
     }
 
     private function labelPinjaman(object $l): string
@@ -520,7 +555,7 @@ class PembayaranKantorController extends Controller
             ->leftJoin('employees as e', 'e.id', '=', 'u.employee_id')
             ->whereIn('p.tb_capital_loan_id', $pinjaman->pluck('id'))
             ->orderByDesc('p.payment_date')->orderByDesc('p.id')
-            ->get(['p.id', 'p.tb_capital_loan_id', 'p.amount_principal', 'p.amount_jasa_modal', 'p.payment_date', 'p.notes', 'p.bukti_path', DB::raw('COALESCE(e.nama_karyawan, u.username) as oleh')]);
+            ->get(['p.id', 'p.tb_capital_loan_id', 'p.amount_principal', 'p.amount_jasa_modal', 'p.payment_date', 'p.periode', 'p.notes', 'p.bukti_path', DB::raw('COALESCE(e.nama_karyawan, u.username) as oleh')]);
         $pokokPer = $bayar->groupBy('tb_capital_loan_id')->map(fn($g) => (int) $g->sum('amount_principal'));
 
         $daftar = $pinjaman->map(fn($l) => [
@@ -562,6 +597,7 @@ class PembayaranKantorController extends Controller
                 'id' => $p->id,
                 'pinjaman_id' => $p->tb_capital_loan_id,
                 'tanggal' => Carbon::parse($p->payment_date)->toDateString(),
+                'periode' => $p->periode,
                 'pokok' => (int) $p->amount_principal,
                 'jasa' => (int) $p->amount_jasa_modal,
                 'catatan' => $p->notes,
@@ -770,6 +806,7 @@ class PembayaranKantorController extends Controller
             'jasa_bulan_ini' => (int) (clone $bulanIni)->sum('p.amount_jasa_modal'),
             'terakhir' => ($t = (clone $bulanIni)->max('p.payment_date')) ? Carbon::parse($t)->toDateString() : null,
             'boleh_bayar' => $this->bolehBayar($branchId),
+            'periode_pilihan' => self::periodeModal(),
             'terkunci_modal' => DB::table('contribution_locks')->where('module', 'modal')->whereNull('branch_id')->where('period', substr($awal, 0, 7))->exists(),
             // Satu baris per slip (satu input kasir), bukti dari baris pertamanya.
             'riwayat' => (clone $bulanIni)->groupByRaw('COALESCE(p.slip, p.id)')
