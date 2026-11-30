@@ -329,11 +329,6 @@ export default function AppSidebar({ ...props }) {
                 title="Laporan"
                 items={[
                   { id: 'lap-checklist', title: 'Checklist Aplikasi Baru', link: route('checklist.laporan'), active: route().current('checklist.laporan') },
-                  // Rekap Sirkulasi Wilayah masih superuser saja (mas 2026-11-24);
-                  // staf kontrol & pusat menyusul kalau menunya sudah siap.
-                  ...(isSuperUser
-                    ? [{ id: 'lap-rekap-wilayah', title: 'Rekap Sirkulasi Wilayah', link: route('laporan.rekap_wilayah.index'), active: route().current('laporan.rekap_wilayah.*') }]
-                    : []),
                 ]}
               />
             )}

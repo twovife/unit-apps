@@ -43,21 +43,6 @@ Route::middleware(['auth'])->controller(\App\Http\Controllers\BranchChecklistCon
   Route::delete('/checklist-aplikasi/{item}', 'batal')->name('checklist.batal');
   Route::get('/laporan/checklist-aplikasi', 'laporan')->name('checklist.laporan');
 });
-// Rekap Sirkulasi Wilayah: pengganti berkas Excel staf kontrol
-// (.agents/rekap_sirkulasi_wilayah.md). Peran dicek di controller.
-Route::middleware(['auth'])->controller(\App\Http\Controllers\RekapWilayahController::class)
-  ->prefix('laporan/rekap-wilayah')->name('laporan.rekap_wilayah.')->group(function () {
-    Route::get('/', 'index')->name('index');
-    Route::post('/', 'simpan')->name('simpan');
-    Route::post('/{branch}/cek', 'cek')->name('cek');
-    Route::post('/{branch}/buka', 'buka')->name('buka');
-    Route::get('/{branch}/log', 'log')->name('log');
-    Route::post('/{branch}/awal', 'simpanAwal')->name('simpan_awal');
-    Route::post('/{branch}/awal/cek', 'cekAwal')->name('cek_awal');
-    Route::post('/{branch}/awal/buka', 'bukaAwal')->name('buka_awal');
-    // Nama kantor diklik: ganti cabang aktif lalu buka Rekap 2 yang asli.
-    Route::get('/{branch}/rekap-dua', 'rekapDua')->name('rekap_dua');
-  });
 Route::middleware(['auth'])->controller(\App\Http\Controllers\PembayaranKantorController::class)
   ->prefix('dashboard-kasir')->name('dashboard.kasir.')->group(function () {
     Route::post('/iuran', 'bayarIuran')->name('iuran');
@@ -349,14 +334,6 @@ Route::middleware('auth')->group(function () {
       // otorisasinya dijelaskan di controller.
       Route::get('/libur', 'liburJson')->name('libur');
       Route::post('/', 'simpan')->name('simpan');
-    Route::post('/{branch}/cek', 'cek')->name('cek');
-    Route::post('/{branch}/buka', 'buka')->name('buka');
-    Route::get('/{branch}/log', 'log')->name('log');
-    Route::post('/{branch}/awal', 'simpanAwal')->name('simpan_awal');
-    Route::post('/{branch}/awal/cek', 'cekAwal')->name('cek_awal');
-    Route::post('/{branch}/awal/buka', 'bukaAwal')->name('buka_awal');
-    // Nama kantor diklik: ganti cabang aktif lalu buka Rekap 2 yang asli.
-    Route::get('/{branch}/rekap-dua', 'rekapDua')->name('rekap_dua');
       Route::post('/terapkan-saran', 'terapkanSaran')->name('terapkan_saran');
     });
 
