@@ -310,6 +310,7 @@ export default function AppSidebar({ ...props }) {
                   { id: 'pk-sksw', title: 'SKSW — Laporan Unit', link: route('sksw.unit'), active: route().current('sksw.unit') },
                   { id: 'pk-umrah', title: 'Tabungan Goro Umrah', link: route('dashboard.kasir.goro_umrah'), active: route().current('dashboard.kasir.goro_umrah') },
                   { id: 'pk-modal', title: 'Pinjaman Modal', link: route('dashboard.kasir.pinjaman_modal'), active: route().current('dashboard.kasir.pinjaman_modal') },
+                  { id: 'pk-setoran', title: 'Setoran DO & Kas', link: route('dashboard.kasir.setoran_kantor'), active: route().current('dashboard.kasir.setoran_kantor') },
                 ]}
               />
             )}

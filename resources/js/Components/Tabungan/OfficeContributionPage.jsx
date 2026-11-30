@@ -110,7 +110,7 @@ export default function OfficeContributionPage({
     <>
       <Head title={title} />
 
-      <div className="mx-auto flex w-full max-w-4xl flex-col gap-4">
+      <div className="flex w-full flex-col gap-4">
         <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <h1 className="text-2xl font-bold text-zinc-900 dark:text-zinc-100">{title}</h1>
@@ -194,7 +194,7 @@ export default function OfficeContributionPage({
                 <p className="px-4 py-10 text-center text-sm text-muted-foreground">Belum ada riwayat iuran untuk kantor ini.</p>
               ) : (
                 <div className="max-h-[520px] overflow-x-auto overflow-y-auto">
-                  <table className="w-full min-w-[580px] text-sm">
+                  <table className="w-full text-sm whitespace-nowrap">
                     <thead className="sticky top-0 z-10 border-b bg-slate-50 text-xs font-semibold text-slate-600 dark:bg-zinc-900 dark:text-zinc-400">
                       <tr>
                         <th className="w-12 px-3 py-2.5 text-center font-semibold">No</th>

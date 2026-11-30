@@ -79,6 +79,7 @@ class PembayaranKantorController extends Controller
                 'modal' => $this->modal($branch->id, $awal, $akhir),
                 'sksw' => $this->sksw($branch->id, $awal, $akhir),
                 'umrah' => $this->umrah($branch->id, $awal, $akhir, $periode),
+                'setoran' => $this->setoranKantor($branch->id, $periode),
                 'kendaraan' => $this->pajakKendaraan($branch->id),
             ],
         ]);
@@ -200,6 +201,127 @@ class PembayaranKantorController extends Controller
         }
 
         return back()->with('message', 'Setoran tabungan goro umrah berhasil dihapus.');
+    }
+
+    /**
+     * Setoran Kantor (Stor DO) oleh kasir kantor (mas 2026-11-30), aturan = app_laravel
+     * SetoranKantorController::storeTransaksi: periode belum dikunci (setoran_kantor per kantor)
+     * dan bagi hasil goro belum dikunci. Tidak menunggu rekap wilayah dicek. Semua masuk DO;
+     * staf kontrol memecah DO/Kas di app_laravel. Hapus hanya kasir pusat (app_laravel).
+     * Kalau aturan di sana berubah, ikut ubah di sini.
+     */
+    public function setorKantor(Request $request)
+    {
+        $branch = $this->kantor();
+        abort_unless($this->bolehBayar($branch->id), 403, 'Input pembayaran untuk kasir, staf kontrol, pusat, dan superuser.');
+
+        $periodeOk = preg_match('/^\d{4}-\d{2}$/', (string) $request->input('periode'));
+        $data = $request->validate([
+            'periode' => ['required', 'in:' . implode(',', array_column($this->periodeSetoran($branch->id), 'nilai'))],
+            'tanggal' => ['required', 'date', 'before_or_equal:today', 'after_or_equal:' . ($periodeOk ? $request->input('periode') . '-01' : 'today')],
+            'amount' => ['required', 'integer', 'min:1'],
+            'rekening_id' => ['required', 'exists:rekening_tujuan,id,deleted_at,NULL'],
+            'notes' => ['nullable', 'string', 'max:255'],
+            'bukti' => array_merge(['required'], Unggahan::ATURAN),
+        ], [
+            'periode.in' => 'Bulan itu sudah dikunci (kunci pusat / goro sudah dibagi), tidak bisa setor lagi.',
+            'tanggal.before_or_equal' => 'Tanggal transfer tidak boleh di masa depan.',
+            'tanggal.after_or_equal' => 'Tanggal transfer tidak boleh sebelum bulan setorannya.',
+            'rekening_id.required' => 'Pilih rekening tujuan.',
+        ] + Unggahan::pesan('bukti'));
+
+        $periode = $data['periode'];
+        if ($alasan = $this->halanganSetoran($branch->id, $periode)) {
+            throw ValidationException::withMessages(['amount' => $alasan]);
+        }
+
+        $file = $request->file('bukti');
+        $path = Unggahan::simpan($file, 'setoran-kantor', 'bukti');
+        DB::table('setoran_kantor_transactions')->insert([
+            'branch_id' => $branch->id,
+            'periode' => $periode,
+            'tanggal' => $data['tanggal'],
+            'amount' => (int) $data['amount'],
+            'amount_do' => (int) $data['amount'],
+            'amount_kas' => 0,
+            'rekening_id' => (int) $data['rekening_id'],
+            'notes' => $data['notes'] ?? null,
+            'bukti_path' => $path,
+            'bukti_name' => $file->getClientOriginalName(),
+            'created_by' => auth()->id(),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        return back()->with('message', 'Setoran kantor dicatat (masuk DO).');
+    }
+
+    /** Hapus setoran (mas 2026-11-30): penginput kantor berhak, bulannya belum dikunci / goro belum dibagi. */
+    public function hapusSetoran(int $id)
+    {
+        $baris = DB::table('setoran_kantor_transactions')->where('id', $id)->first() ?? abort(404, 'Data setoran tidak ditemukan.');
+        abort_unless($this->bolehHapusSetoran($baris), 403, 'Setoran ini tidak bisa dihapus (bulannya sudah dikunci).');
+
+        DB::table('setoran_kantor_transactions')->where('id', $id)->delete();
+        if ($baris->bukti_path) {
+            try {
+                Storage::disk(Unggahan::DISK)->delete($baris->bukti_path);
+            } catch (\Throwable $e) {
+                report($e); // baris sudah terhapus; file yatim tidak menghalangi
+            }
+        }
+
+        return back()->with('message', 'Setoran dihapus.');
+    }
+
+    private function bolehHapusSetoran(object $baris): bool
+    {
+        return $this->bolehBayar((int) $baris->branch_id) && $this->halanganSetoran((int) $baris->branch_id, $baris->periode) === null;
+    }
+
+    /** Bulan ini, atau bulan lalu selama setoran kantor bulan itu belum dikunci; bawaan bulan lalu tanggal 1-7. */
+    private function periodeSetoran(int $branchId): array
+    {
+        return self::pilihanPeriode(fn(string $p) => $this->halanganSetoran($branchId, $p) !== null);
+    }
+
+    /** Alasan setoran periode ini ditolak (null = boleh), = penjaga storeTransaksi app_laravel. */
+    private function halanganSetoran(int $branchId, string $periode): ?string
+    {
+        if ($this->terkunci('setoran_kantor', $branchId, $periode)) {
+            return "Setoran kantor bulan {$periode} sudah dikunci. Minta kasir pusat membuka kuncinya.";
+        }
+        // Tidak menunggu rekap wilayah dicek staf kontrol (mas 2026-11-30): setoran bisa
+        // beberapa kali sebulan, dibayar sambil jalan.
+        $cfg = DB::table('setoran_kantor_configs')->where('branch_id', $branchId)->first();
+        $bagiHasil = match ($cfg?->jenis) {
+            'goro' => DB::table('setoran_kantor_bagi_hasil')->where('periode', $periode)->where('branch_id', $branchId)->exists(),
+            'goro_gabungan' => $cfg->grup_id && DB::table('setoran_kantor_bagi_hasil')->where('periode', $periode)->where('grup_id', $cfg->grup_id)->exists(),
+            default => false,
+        };
+
+        return $bagiHasil ? "Bagi hasil bulan {$periode} untuk kantor/grup ini sudah dikunci. Minta superuser membuka kuncinya." : null;
+    }
+
+    /** Kartu Setoran Kantor: setoran berperiode bulan halaman + pilihan periode untuk form. */
+    private function setoranKantor(int $branchId, string $periode): array
+    {
+        $baris = DB::table('setoran_kantor_transactions')->where('branch_id', $branchId)->where('periode', $periode);
+
+        return [
+            'total' => (int) (clone $baris)->sum('amount'),
+            'kali' => (clone $baris)->count(),
+            'terkunci' => $this->terkunci('setoran_kantor', $branchId, $periode),
+            'periode_pilihan' => $this->periodeSetoran($branchId),
+            'riwayat' => (clone $baris)->orderByDesc('tanggal')->orderByDesc('id')->get(['id', 'branch_id', 'periode', 'amount', 'tanggal', 'bukti_path'])
+                ->map(fn($r) => [
+                    'id' => $r->id,
+                    'nominal' => (int) $r->amount,
+                    'tanggal' => Carbon::parse($r->tanggal)->toDateString(),
+                    'bukti' => $r->bukti_path ? route('dashboard.kasir.bukti', ['setoran', $r->id]) : null,
+                    'hapus' => $this->bolehHapusSetoran($r) ? route('dashboard.kasir.setoran.destroy', $r->id) : null,
+                ]),
+        ];
     }
 
     /**
@@ -461,15 +583,19 @@ class PembayaranKantorController extends Controller
      */
     private static function periodeModal(): array
     {
+        return self::pilihanPeriode(fn(string $p) => self::modalTerkunci($p));
+    }
+
+    /** @param  callable(string):bool  $terkunci */
+    private static function pilihanPeriode(callable $terkunci): array
+    {
+        // Bulan yang terkunci (kunci pusat / goro sudah dibagi) tidak ditawarkan sama sekali.
         $ini = now()->startOfMonth();
         $lalu = $ini->copy()->subMonthNoOverflow();
-        $bisaLalu = !self::modalTerkunci($lalu->format('Y-m'));
-        $bawaanLalu = $bisaLalu && now()->day <= 7;
+        $pilihan = array_values(array_filter([$lalu, $ini], fn($b) => !$terkunci($b->format('Y-m'))));
+        $bawaan = count($pilihan) === 2 ? (now()->day <= 7 ? 0 : 1) : 0;
 
-        return array_values(array_filter([
-            $bisaLalu ? ['nilai' => $lalu->format('Y-m'), 'label' => $lalu->locale('id')->isoFormat('MMMM Y'), 'bawaan' => $bawaanLalu] : null,
-            ['nilai' => $ini->format('Y-m'), 'label' => $ini->locale('id')->isoFormat('MMMM Y'), 'bawaan' => !$bawaanLalu],
-        ]));
+        return array_map(fn($b, $i) => ['nilai' => $b->format('Y-m'), 'label' => $b->locale('id')->isoFormat('MMMM Y'), 'bawaan' => $i === $bawaan], $pilihan, array_keys($pilihan));
     }
 
     private function labelPinjaman(object $l): string
@@ -530,6 +656,105 @@ class PembayaranKantorController extends Controller
                 'oleh' => $x->oleh,
                 'bukti' => $x->bukti_path ? route('dashboard.kasir.bukti', ['umrah', $x->id]) : null,
                 'can_delete' => $bolehHapus && !in_array(substr((string) $x->tanggal, 0, 7), $bulanTerkunci),
+            ]),
+        ]);
+    }
+
+    /**
+     * Resume Tugas Harian (mas 2026-11-30): Rekap Setoran DO, Kas & Angsuran Motor satu bulan,
+     * angka sama dengan halaman Setoran Kantor app_laravel:
+     *  - drop: per hari kerja, isian staf kontrol (regional_circulation_recaps.drop) kalau ada,
+     *    selain itu sistem (nominal_drop pinjaman sukses, tanpa nasabah saldo awal migrasi);
+     *  - DO / Kas: setoran berperiode bulan itu; global = DO + Kas;
+     *  - pengembalian & jasa modal: per tanggal transfer, tanpa Pindah Sisa;
+     *  - angsuran motor: per tanggal bayar, motor di kantor ini (lokasi terakhir); "ke" per motor
+     *    (beda-beda ditulis 8/1), "Lunas" kalau angsuran terakhirnya lunas bulan itu.
+     */
+    public function resumeSetoran(Request $request)
+    {
+        abort_unless(\App\Helpers\AppHelper::bolehAdmKantor(auth()->user()), 403);
+        $branch = $this->kantor();
+        $bulan = $this->bulan($request->input('bulan'));
+        $periode = $bulan->format('Y-m');
+        $awal = $bulan->copy()->startOfMonth()->toDateString();
+        $akhir = $bulan->copy()->endOfMonth()->toDateString();
+
+        $gids = DB::table('transaction_loan_officer_groupings')->where('branch_id', $branch->id)->pluck('id');
+        $sistem = DB::table('transaction_loans as l')->whereIn('l.transaction_loan_officer_grouping_id', $gids)
+            ->where('l.status', 'success')->whereBetween('l.drop_date', [$awal, $akhir])
+            ->whereNotExists(fn($q) => $q->from('transaction_saldo_adjustments as sa')->whereColumn('sa.transaction_loan_id', 'l.id')->where('sa.jenis', 'saldo_awal'))
+            ->groupBy('l.drop_date')->selectRaw('l.drop_date d, SUM(l.nominal_drop) n')->pluck('n', 'd')
+            ->mapWithKeys(fn($n, $d) => [Carbon::parse($d)->toDateString() => (int) $n]);
+        $isian = DB::table('regional_circulation_recaps')->where('branch_id', $branch->id)->whereBetween('tanggal', [$awal, $akhir])
+            ->whereNotNull('drop')->pluck('drop', 'tanggal')->mapWithKeys(fn($n, $d) => [Carbon::parse($d)->toDateString() => (int) $n]);
+        $drop = $isian->union($sistem)->sum();
+
+        $setoran = DB::table('setoran_kantor_transactions')->where('branch_id', $branch->id)->where('periode', $periode)
+            ->selectRaw('COALESCE(SUM(amount_do), 0) do_, COALESCE(SUM(amount_kas), 0) kas')->first();
+        $modal = DB::table('tb_capital_loan_payments as p')->join('tb_capital_loans as l', 'l.id', '=', 'p.tb_capital_loan_id')
+            ->where('l.branch_id', $branch->id)->whereBetween('p.payment_date', [$awal, $akhir])
+            ->when(self::adaPindahSisa(), fn($q) => $q->whereNull('p.pindah_ke'))
+            ->selectRaw('COALESCE(SUM(p.amount_principal), 0) pokok, COALESCE(SUM(p.amount_jasa_modal), 0) jasa')->first();
+
+        $lokasi = DB::table('inv_locations')->selectRaw('MAX(id) id')->groupBy('asset_id');
+        $motor = DB::table('inv_vehicle_loan_payments as p')->join('inv_vehicle_loans as vl', 'vl.id', '=', 'p.loan_id')
+            ->join('inv_locations as loc', 'loc.asset_id', '=', 'vl.asset_id')->joinSub($lokasi, 'akhir', fn($j) => $j->on('akhir.id', '=', 'loc.id'))
+            ->where('loc.branch_id', $branch->id)->whereBetween('p.tanggal_bayar', [$awal, $akhir])
+            ->get(['p.loan_id', 'p.angsuran_ke', 'p.nominal', 'vl.tenor']);
+        $ke = $motor->groupBy('loan_id')->map(fn($g) => (int) $g->max('angsuran_ke') >= (int) $g->first()->tenor && (int) $g->first()->tenor > 0
+            ? 'Lunas' : (string) $g->max('angsuran_ke'))->unique()->values();
+
+        return response()->json([
+            'periode' => $periode,
+            'drop' => (int) $drop,
+            'do' => (int) $setoran->do_,
+            'kas' => (int) $setoran->kas,
+            'global' => (int) $setoran->do_ + (int) $setoran->kas,
+            'pengembalian_modal' => (int) $modal->pokok,
+            'jasa_modal' => (int) $modal->jasa,
+            'angsuran_motor' => (int) $motor->sum('nominal'),
+            'ke' => $ke->isEmpty() ? null : $ke->implode('/'),
+        ]);
+    }
+
+    /** Halaman detail Setoran DO & Kas kantor aktif: semua setoran, filter tahun periode (masuk setoran bulan). */
+    public function detailSetoran(Request $request)
+    {
+        abort_unless(\App\Helpers\AppHelper::bolehAdmKantor(auth()->user()), 403);
+        $branch = $this->kantor();
+        $tahun = preg_match('/^\d{4}$/', (string) $request->input('tahun')) ? (string) $request->input('tahun') : null;
+
+        $setoran = DB::table('setoran_kantor_transactions as s')
+            ->leftJoin('users as u', 'u.id', '=', 's.created_by')
+            ->leftJoin('employees as e', 'e.id', '=', 'u.employee_id')
+            ->leftJoin('rekening_tujuan as r', 'r.id', '=', 's.rekening_id')
+            ->where('s.branch_id', $branch->id)
+            ->when($tahun, fn($q) => $q->where('s.periode', 'like', $tahun . '-%'))
+            ->orderByDesc('s.periode')->orderByDesc('s.tanggal')->orderByDesc('s.id')
+            ->get(['s.id', 's.branch_id', 's.periode', 's.tanggal', 's.amount', 's.amount_do', 's.amount_kas', 's.notes', 's.bukti_path',
+                'r.nomor as rekening', DB::raw('COALESCE(e.nama_karyawan, u.username) as oleh')]);
+        $terkunci = DB::table('contribution_locks')->where('module', 'setoran_kantor')->where('branch_id', $branch->id)->pluck('period')->all();
+
+        return \Inertia\Inertia::render('Kasir/Dashboard/SetoranKantor', [
+            'unit' => $branch->unit,
+            'wilayah' => $branch->wilayah,
+            'tahun' => $tahun ?? 'semua',
+            'tahun_ada' => DB::table('setoran_kantor_transactions')->where('branch_id', $branch->id)
+                ->selectRaw('DISTINCT LEFT(periode, 4) t')->orderByDesc('t')->pluck('t'),
+            'total' => (int) DB::table('setoran_kantor_transactions')->where('branch_id', $branch->id)->sum('amount'),
+            'setoran' => $setoran->map(fn($x) => [
+                'id' => $x->id,
+                'periode' => $x->periode,
+                'tanggal' => Carbon::parse($x->tanggal)->toDateString(),
+                'nominal' => (int) $x->amount,
+                'do' => (int) $x->amount_do,
+                'kas' => (int) $x->amount_kas,
+                'rekening' => $x->rekening,
+                'catatan' => $x->notes,
+                'oleh' => $x->oleh,
+                'terkunci' => in_array($x->periode, $terkunci, true),
+                'hapus' => $this->bolehHapusSetoran($x) ? route('dashboard.kasir.setoran.destroy', $x->id) : null,
+                'bukti' => $x->bukti_path ? route('dashboard.kasir.bukti', ['setoran', $x->id]) : null,
             ]),
         ]);
     }
@@ -613,7 +838,7 @@ class PembayaranKantorController extends Controller
     public function bukti(string $modul, int $id)
     {
         abort_unless(\App\Helpers\AppHelper::bolehAdmKantor(auth()->user()), 403);
-        $tabel = ['tb' => 'tb_contributions', 'bop' => 'ops_bop_contributions', 'umrah' => 'goro_umroh_setoran', 'modal' => 'tb_capital_loan_payments', 'pinjaman' => 'tb_capital_loans'][$modul] ?? abort(404);
+        $tabel = ['tb' => 'tb_contributions', 'bop' => 'ops_bop_contributions', 'umrah' => 'goro_umroh_setoran', 'modal' => 'tb_capital_loan_payments', 'pinjaman' => 'tb_capital_loans', 'setoran' => 'setoran_kantor_transactions'][$modul] ?? abort(404);
         $baris = DB::table($tabel)->find($id) ?? abort(404);
         if ($modul === 'pinjaman') {
             $baris->bukti_path = self::BUKTI_PINJAMAN . $baris->id;

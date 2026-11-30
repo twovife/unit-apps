@@ -50,7 +50,7 @@ export default function GoroUmrah({
     <>
       <Head title="Tabungan Goro Umrah" />
 
-      <div className="mx-auto flex w-full max-w-4xl flex-col gap-4">
+      <div className="flex w-full flex-col gap-4">
         {/* Navigasi & Header */}
         <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>
@@ -144,7 +144,7 @@ export default function GoroUmrah({
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[620px] text-sm">
+              <table className="w-full text-sm whitespace-nowrap">
                 <thead className="border-b bg-slate-50 text-xs font-semibold text-slate-600 dark:bg-zinc-900 dark:text-zinc-400">
                   <tr>
                     <th className="w-12 px-3 py-3 text-center">#</th>

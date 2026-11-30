@@ -47,6 +47,8 @@ Route::middleware(['auth'])->controller(\App\Http\Controllers\PembayaranKantorCo
   ->prefix('dashboard-kasir')->name('dashboard.kasir.')->group(function () {
     Route::post('/iuran', 'bayarIuran')->name('iuran');
     Route::post('/umrah', 'setorUmrah')->name('umrah');
+    Route::post('/setoran', 'setorKantor')->name('setoran');
+    Route::delete('/setoran/{id}', 'hapusSetoran')->whereNumber('id')->name('setoran.destroy');
     Route::post('/modal', 'bayarModal')->name('modal');
     Route::get('/modal/pratinjau', 'pratinjauModal')->name('modal.pratinjau');
     Route::post('/modal/pinjaman', 'tambahModal')->name('modal.tambah');
@@ -55,7 +57,9 @@ Route::middleware(['auth'])->controller(\App\Http\Controllers\PembayaranKantorCo
     Route::delete('/modal/pinjaman/{id}', 'hapusPinjaman')->whereNumber('id')->name('modal.pinjaman.destroy');
     Route::get('/goro-umrah', 'detailUmrah')->name('goro_umrah');
     Route::get('/pinjaman-modal', 'detailModal')->name('pinjaman_modal');
-    Route::get('/bukti/{modul}/{id}', 'bukti')->whereIn('modul', ['tb', 'bop', 'umrah', 'modal', 'pinjaman'])->whereNumber('id')->name('bukti');
+    Route::get('/setoran-kantor', 'detailSetoran')->name('setoran_kantor');
+    Route::get('/resume-setoran', 'resumeSetoran')->name('resume_setoran');
+    Route::get('/bukti/{modul}/{id}', 'bukti')->whereIn('modul', ['tb', 'bop', 'umrah', 'modal', 'pinjaman', 'setoran'])->whereNumber('id')->name('bukti');
   });
 
 Route::middleware('auth')->group(function () {

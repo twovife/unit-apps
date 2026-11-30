@@ -1,6 +1,7 @@
 import { Head, Link, router } from '@inertiajs/react';
 import dayjs from 'dayjs';
-import { ArrowLeft, Landmark, Plus, Receipt, Trash2 } from 'lucide-react';
+import 'dayjs/locale/id';
+import { ArrowLeft, Landmark, Plus } from 'lucide-react';
 import { useState } from 'react';
 import { rpLengkap as rp, rpInput } from '@/lib/rupiah';
 import { IsiBukti, kecilkan } from '@/Components/PembayaranKantor';
@@ -8,7 +9,6 @@ import { Button } from '@/shadcn/ui/button';
 import { Input } from '@/shadcn/ui/input';
 import { Label } from '@/shadcn/ui/label';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shadcn/ui/dialog';
-import { konfirmasi } from '@/lib/konfirmasi';
 
 /** Detail Pinjaman Modal kantor aktif per sumber (baca-saja; bayar dari Dashboard Kasir). */
 const tgl = (d) => (d ? dayjs(d).format('DD MMM YYYY') : '–');
@@ -131,12 +131,74 @@ const DialogTambah = ({ buka, tutup, sumber = [] }) => {
   );
 };
 
+/**
+ * Neraca pinjaman modal per bulan (mas 2026-11-30): satu baris per bulan, terbaru di atas.
+ * Saldo akhir = saldo awal + pinjaman masuk - bayar pokok. Angsuran per tanggal transfer;
+ * jasa tidak mengubah saldo. Bukti & hapus ada di kartu Dashboard Kasir.
+ */
+const Neraca = ({ pinjaman, angsuran }) => {
+  const per = {};
+  const tambah = (tanggal, f, n) => {
+    const b = tanggal.slice(0, 7);
+    per[b] = per[b] ?? { masuk: 0, pokok: 0, jasa: 0 };
+    per[b][f] += n;
+  };
+  pinjaman.forEach((l) => tambah(l.tanggal, 'masuk', l.jumlah));
+  angsuran.forEach((p) => {
+    tambah(p.tanggal, 'pokok', p.pokok);
+    tambah(p.tanggal, 'jasa', p.jasa);
+  });
+  const awal = Object.keys(per).sort()[0];
+  if (!awal) {
+    return <div className="py-10 text-center bg-white border rounded-lg text-slate-500">Kantor ini tidak punya pinjaman di buku ini.</div>;
+  }
+
+  const baris = [];
+  let saldo = 0;
+  for (let b = dayjs(`${awal}-01`); !b.isAfter(dayjs(), 'month'); b = b.add(1, 'month')) {
+    const x = per[b.format('YYYY-MM')] ?? { masuk: 0, pokok: 0, jasa: 0 };
+    const mulai = saldo;
+    saldo += x.masuk - x.pokok;
+    baris.push({ bulan: b, awal: mulai, ...x, akhir: saldo });
+  }
+  baris.reverse();
+
+  const th = 'px-3 py-2 font-medium text-right';
+  return (
+    <div className="overflow-x-auto bg-white border rounded-lg">
+      <table className="w-full text-sm whitespace-nowrap">
+        <thead className="bg-slate-100 text-slate-700">
+          <tr>
+            <th className="px-3 py-2 font-medium text-left">Bulan</th>
+            <th className={th}>Saldo awal</th>
+            <th className={th}>Pinjaman masuk</th>
+            <th className={th}>Bayar pokok</th>
+            <th className={th}>Saldo akhir</th>
+            <th className={th}>Jasa dibayar</th>
+          </tr>
+        </thead>
+        <tbody>
+          {baris.map((n) => (
+            <tr key={n.bulan.format('YYYY-MM')} className="border-t even:bg-slate-50">
+              <td className="px-3 py-2 font-medium text-slate-800">{n.bulan.locale('id').format('MMMM YYYY')}</td>
+              <td className="px-3 py-2 text-right tabular-nums">{rp(n.awal)}</td>
+              <td className="px-3 py-2 text-right tabular-nums text-sky-700">{n.masuk ? rp(n.masuk) : '–'}</td>
+              <td className="px-3 py-2 text-right tabular-nums text-emerald-700">{n.pokok ? rp(n.pokok) : '–'}</td>
+              <td className="px-3 py-2 font-semibold text-right tabular-nums text-slate-900">{rp(n.akhir)}</td>
+              <td className="px-3 py-2 text-right tabular-nums">{n.jasa ? rp(n.jasa) : '–'}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+};
+
 export default function PinjamanModal({ unit, sumber, sumber_ada = [], ringkas, pinjaman = [], angsuran = [], boleh_tambah = false, sumber_tambah = [] }) {
   const [tambah, setTambah] = useState(false);
   // Tab buku = drawer app_laravel: Semua | Pusat | Hertawan | Sherly | Modal Awal.
   const judul = sumber_ada.find((x) => x.kunci === sumber)?.judul ?? 'Pinjaman Modal';
   const ke = (q) => router.get(route('dashboard.kasir.pinjaman_modal'), { sumber, ...q }, { preserveScroll: true });
-  const lintasBuku = sumber === 'semua' || sumber === 'modal_awal';
 
   return (
     <>
@@ -177,151 +239,7 @@ export default function PinjamanModal({ unit, sumber, sumber_ada = [], ringkas, 
 
         <Ringkas r={ringkas} judul={judul} unit={unit} />
 
-        <section>
-          <h2 className="mb-2 font-semibold text-slate-900">Daftar pinjaman</h2>
-          <div className="overflow-x-auto bg-white border rounded-lg">
-            <table className="w-full text-sm">
-              <thead className="bg-slate-100 text-slate-700">
-                <tr>
-                  <th className="px-3 py-2 font-medium text-left">Tanggal</th>
-                  {lintasBuku && <th className="px-3 py-2 font-medium text-left">Sumber / jenis</th>}
-                  <th className="px-3 py-2 font-medium text-right">Pinjaman</th>
-                  <th className="px-3 py-2 font-medium text-right">Pokok dibayar</th>
-                  <th className="px-3 py-2 font-medium text-right">Sisa</th>
-                  <th className="px-3 py-2 font-medium text-right">Jasa wajib bulan ini</th>
-                  <th className="px-3 py-2 font-medium text-center">Status</th>
-                  <th className="px-3 py-2 font-medium text-left">Catatan</th>
-                </tr>
-              </thead>
-              <tbody>
-                {pinjaman.length === 0 && (
-                  <tr>
-                    <td colSpan={lintasBuku ? 8 : 7} className="py-6 text-center text-slate-500">
-                      Kantor ini tidak punya pinjaman di buku ini.
-                    </td>
-                  </tr>
-                )}
-                {pinjaman.map((l) => (
-                  <tr key={l.id} className="border-t even:bg-slate-50">
-                    <td className="px-3 py-2 whitespace-nowrap">{tgl(l.tanggal)}</td>
-                    {lintasBuku && (
-                      <td className="px-3 py-2 text-xs whitespace-nowrap text-slate-600">
-                        {l.sumber.replace('Pinjaman Modal ', '')} · {l.jenis}
-                      </td>
-                    )}
-                    <td className="px-3 py-2 text-right tabular-nums">{rp(l.jumlah)}</td>
-                    <td className="px-3 py-2 text-right tabular-nums">{rp(l.dibayar)}</td>
-                    <td className="px-3 py-2 font-semibold text-right tabular-nums">{rp(l.sisa)}</td>
-                    <td className="px-3 py-2 text-right tabular-nums">
-                      {l.jasa_berlaku ? (
-                        rp(l.jasa_wajib)
-                      ) : l.wajib_mulai && l.sisa > 0 ? (
-                        <span className="text-xs text-amber-600">tempo s/d {dayjs(`${l.wajib_mulai}-01`).subtract(1, 'month').format('MMM YY')}</span>
-                      ) : (
-                        '–'
-                      )}
-                    </td>
-                    <td className="px-3 py-2 text-center">
-                      <span
-                        className={`px-2 py-0.5 text-xs font-semibold rounded-full ${
-                          l.status === 'paid' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
-                        }`}
-                      >
-                        {l.status === 'paid' ? 'Lunas' : 'Aktif'}
-                      </span>
-                    </td>
-                    <td className="px-3 py-2 text-slate-600">
-                      {l.catatan || '–'}
-                      {l.bukti && (
-                        <a href={l.bukti} target="_blank" rel="noreferrer" className="ml-2 text-xs font-medium text-sky-700 hover:underline">
-                          bukti
-                        </a>
-                      )}
-                      {/* Hapus pinjaman salah input: hanya transaksi terakhir sumbernya & bulan belum dikunci. */}
-                      {l.hapus && (
-                        <button
-                          type="button"
-                          title="Hapus pinjaman"
-                          className="ml-2 align-middle text-rose-600 hover:text-rose-800"
-                          onClick={async () =>
-                            (await konfirmasi(`Hapus pinjaman ${tgl(l.tanggal)} ${rp(l.jumlah)}?`)) &&
-                            router.delete(l.hapus, { preserveScroll: true })
-                          }
-                        >
-                          <Trash2 className="inline w-4 h-4" />
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-
-        <section>
-          <h2 className="mb-2 font-semibold text-slate-900">Riwayat angsuran</h2>
-          <div className="overflow-x-auto bg-white border rounded-lg">
-            <table className="w-full text-sm">
-              <thead className="bg-slate-100 text-slate-700">
-                <tr>
-                  <th className="px-3 py-2 font-medium text-left">Tanggal</th>
-                  <th className="px-3 py-2 font-medium text-right">Pokok</th>
-                  <th className="px-3 py-2 font-medium text-right">Jasa modal</th>
-                  <th className="px-3 py-2 font-medium text-left">Pinjaman</th>
-                  <th className="px-3 py-2 font-medium text-left">Dicatat oleh</th>
-                  <th className="px-3 py-2 font-medium text-center">Bukti</th>
-                  <th className="px-3 py-2" />
-                </tr>
-              </thead>
-              <tbody>
-                {angsuran.length === 0 && (
-                  <tr>
-                    <td colSpan={7} className="py-6 text-center text-slate-500">
-                      Belum ada angsuran.
-                    </td>
-                  </tr>
-                )}
-                {angsuran.map((p) => {
-                  const l = pinjaman.find((x) => x.id === p.pinjaman_id);
-                  return (
-                    <tr key={p.id} className="border-t even:bg-slate-50">
-                      <td className="px-3 py-2 whitespace-nowrap">{tgl(p.tanggal)}</td>
-                      <td className="px-3 py-2 text-right tabular-nums">{rp(p.pokok)}</td>
-                      <td className="px-3 py-2 text-right tabular-nums">{rp(p.jasa)}</td>
-                      <td className="px-3 py-2 text-xs text-slate-600">{l ? `${tgl(l.tanggal)} · ${rp(l.jumlah)}` : '–'}</td>
-                      <td className="px-3 py-2 text-slate-600">{p.oleh || '–'}</td>
-                      <td className="px-3 py-2 text-center">
-                        {p.bukti ? (
-                          <a href={p.bukti} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-sky-700 hover:underline">
-                            <Receipt className="w-3.5 h-3.5" /> lihat
-                          </a>
-                        ) : (
-                          '–'
-                        )}
-                      </td>
-                      <td className="px-3 py-2 text-center">
-                        {p.hapus && (
-                          <button
-                            type="button"
-                            title="Hapus angsuran (satu slip)"
-                            className="text-rose-600 hover:text-rose-800"
-                            onClick={async () =>
-                              (await konfirmasi(`Hapus angsuran ${tgl(p.tanggal)}? Semua bagian dari pembayaran yang sama ikut terhapus.`)) &&
-                              router.delete(p.hapus, { preserveScroll: true })
-                            }
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </section>
+        <Neraca pinjaman={pinjaman} angsuran={angsuran} />
       </div>
     </>
   );

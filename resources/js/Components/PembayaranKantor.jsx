@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import axios from 'axios';
 import { toast } from 'sonner';
 import dayjs from 'dayjs';
+import 'dayjs/locale/id';
 import { Link, router } from '@inertiajs/react';
 import { id as localeId } from 'date-fns/locale';
 import {
@@ -248,6 +249,57 @@ const statusTugas = (t) => [
 /** Tugas harian: kunci hari sebelumnya (tanggalnya di kalender samping), ACC KM & kunci kasir hari ini. */
 // Tugas paling atas (mas 2026-11-19): angsuran motor yang tagihannya s/d bulan ini belum dibayar.
 // Klik = dialog Bayar (centang + bukti). Tidak tampil untuk peran tanpa menu Aset / tanpa kontrak.
+/** Resume paling atas Tugas Harian (mas 2026-11-30); dimuat sesudah halaman siap. */
+const ResumeSetoran = ({ bulan }) => {
+  const [r, setR] = useState(null);
+  useEffect(() => {
+    setR(null);
+    const c = new AbortController();
+    axios.get(route('dashboard.kasir.resume_setoran'), { params: { bulan }, signal: c.signal }).then(({ data }) => setR(data)).catch(() => {});
+    return () => c.abort();
+  }, [bulan]);
+  const kolom = [
+    ['Drop', 'drop'],
+    ['DO', 'do'],
+    ['Kas', 'kas'],
+    ['Global', 'global'],
+    ['Pengembalian Modal', 'pengembalian_modal'],
+    ['Jasa Modal', 'jasa_modal'],
+    ['Angsuran Motor', 'angsuran_motor'],
+  ];
+  return (
+    <div className="mb-4 overflow-hidden bg-white border rounded-2xl border-slate-200">
+      <div className="px-4 py-2.5 text-xs font-bold tracking-wide uppercase border-b bg-slate-50 text-slate-700">
+        Rekap Setoran DO, Kas &amp; Angsuran Motor Periode {dayjs(`${bulan}-01`).locale('id').format('MMMM YYYY')}
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm whitespace-nowrap">
+          <thead className="text-xs text-slate-500">
+            <tr>
+              {kolom.map(([j]) => (
+                <th key={j} className="px-4 py-2 font-medium text-right">
+                  {j}
+                </th>
+              ))}
+              <th className="px-4 py-2 font-medium text-center">Ke</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr className="border-t">
+              {kolom.map(([j, k]) => (
+                <td key={k} className="px-4 py-2.5 font-semibold text-right tabular-nums text-slate-900">
+                  {r ? rp(r[k]) : <span className="inline-block w-16 h-4 rounded bg-slate-100 animate-pulse" />}
+                </td>
+              ))}
+              <td className="px-4 py-2.5 font-semibold text-center tabular-nums text-slate-900">{r ? r.ke ?? '–' : ''}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+};
+
 const TugasAngsuranMotor = () => {
   const boleh = !!usePage().props.auth?.menu?.admKantor;
   const [n, setN] = useState(null);
@@ -663,6 +715,97 @@ const DialogUmrah = ({ buka, onClosed, rekening }) => {
   );
 };
 
+/** Setoran Kantor (Stor DO): masuk setoran bulan (periode) terpisah dari tanggal transfer. */
+const DialogSetoran = ({ st, onClosed, rekening }) => {
+  const [isi, setIsi] = useState({});
+  const [file, setFile] = useState(null);
+  const [galat, setGalat] = useState({});
+  const [proses, setProses] = useState(false);
+  useEffect(() => {
+    if (!st) return;
+    const periode = (st.periode_pilihan ?? []).find((p) => p.bawaan)?.nilai ?? dayjs().format('YYYY-MM');
+    setIsi({ periode, tanggal: dayjs().format('YYYY-MM-DD'), amount: '', rekening_id: rekening?.[0]?.id ?? '', notes: '' });
+    setFile(null);
+    setGalat({});
+  }, [st]);
+  const pilih = (st?.periode_pilihan ?? []).find((p) => p.nilai === isi.periode);
+  const simpan = async () => {
+    setProses(true);
+    const t = toast.loading('Mengunggah bukti…');
+    const bukti = await kecilkan(file);
+    router.post(route('dashboard.kasir.setoran'), { ...isi, bukti }, {
+      forceFormData: true,
+      preserveScroll: true,
+      preserveState: true,
+      onError: setGalat,
+      onSuccess: onClosed,
+      onFinish: () => {
+        toast.dismiss(t);
+        setProses(false);
+      },
+    });
+  };
+  const ubah = (k, v) => setIsi((x) => ({ ...x, [k]: v }));
+
+  return (
+    <Dialog open={!!st} onOpenChange={(o) => !o && !proses && onClosed()}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>Setor DO &amp; Kas</DialogTitle>
+          <DialogDescription>
+            Jika pengembalian modal, input di menu <b>Pengembalian Modal</b>, bukan di sini. Bukti transfer wajib.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="grid gap-3">
+          <div className="grid gap-1">
+            <Label>Masuk setoran bulan</Label>
+            <div className="flex gap-2">
+              {(st?.periode_pilihan ?? []).map((p) => (
+                <Button key={p.nilai} type="button" size="sm" variant={isi.periode === p.nilai ? 'default' : 'outline'} onClick={() => ubah('periode', p.nilai)}>
+                  {p.label}
+                </Button>
+              ))}
+            </div>
+            {galat.periode && <span className="text-xs text-red-600">{galat.periode}</span>}
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="grid gap-1">
+              <Label>Nominal</Label>
+              <Input inputMode="numeric" value={ribu(isi.amount)} onChange={(e) => ubah('amount', e.target.value.replace(/\D/g, ''))} />
+            </div>
+            <div className="grid gap-1">
+              <Label>Tanggal transfer</Label>
+              <Input
+                type="date"
+                min={isi.periode ? `${isi.periode}-01` : undefined}
+                max={dayjs().format('YYYY-MM-DD')}
+                value={isi.tanggal ?? ''}
+                onChange={(e) => ubah('tanggal', e.target.value)}
+              />
+            </div>
+          </div>
+          {galat.amount && <span className="text-xs text-red-600">{galat.amount}</span>}
+          {galat.tanggal && <span className="text-xs text-red-600">{galat.tanggal}</span>}
+          <PilihRekening daftar={rekening} nilai={isi.rekening_id} ubah={(v) => ubah('rekening_id', v)} galat={galat.rekening_id} />
+          <IsiBukti file={file} setFile={setFile} galat={galat.bukti} />
+          <div className="grid gap-1">
+            <Label>Catatan</Label>
+            <Input value={isi.notes ?? ''} onChange={(e) => ubah('notes', e.target.value)} />
+          </div>
+        </div>
+        <DialogFooter className="flex-row justify-between gap-2 sm:justify-between">
+          <Button variant="outline" disabled={proses} onClick={onClosed}>
+            Batal
+          </Button>
+          <Button disabled={proses || !file || !isi.amount || !isi.rekening_id || !pilih} onClick={simpan}>
+            {proses ? 'Menyimpan…' : 'Simpan setoran'}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+};
+
 /** Jasa wajib bulan ini: merah kalau masih harus dibayar, hijau kalau sudah lunas. */
 const JasaWajib = ({ nilai }) => <span className={nilai > 0 ? 'font-semibold text-red-600' : 'text-emerald-600'}>{rp(nilai)}</span>;
 
@@ -944,6 +1087,7 @@ export default function PembayaranKantor({ videos = {}, profil = null, pembaruan
           )}
         </div>
 
+        {tab === 'tugas' && <ResumeSetoran bulan={bulan} />}
         {tab === 'tugas' && data?.tugas && <Tugas t={data.tugas} />}
         {tab === 'pembaruan' && pembaruan}
         {tab === 'angsuran' && <AngsuranMotor />}
@@ -1007,6 +1151,25 @@ export default function PembayaranKantor({ videos = {}, profil = null, pembaruan
             {k.umrah.terkunci && <div className="text-xs font-medium text-slate-500">🔒 Bulan ini sudah dikunci pusat.</div>}
             <Riwayat isi={k.umrah.riwayat} />
           </Kartu>
+          <Kartu
+            judul="Setoran Kantor"
+            ikon={Wallet}
+            warna="sky"
+            href={linkKe('dashboard.kasir.setoran_kantor')}
+            tanda={k.setoran.kali > 0 ? <Tanda jenis="sudah" teks={`Sudah setor ${k.setoran.kali}x`} /> : <Tanda jenis="belum" teks="Belum setor" />}
+            aksi={
+              bayar &&
+              (k.setoran.periode_pilihan ?? []).length > 0 && (
+                <Button size="sm" className="w-full gap-1" onClick={() => setDialog('setoran')}>
+                  <Plus className="w-4 h-4" /> Setor
+                </Button>
+              )
+            }
+          >
+            <Baris label="Setoran bulan ini (DO)" nilai={rp(k.setoran.total)} tebal />
+            {k.setoran.terkunci && <div className="text-xs font-medium text-slate-500">🔒 Bulan ini sudah dikunci pusat.</div>}
+            <Riwayat isi={k.setoran.riwayat} judul="Setoran masuk bulan ini" kata="setoran" />
+          </Kartu>
           {/* Satu kartu Pinjaman Modal (mas 2026-10-21 revisi): per buku sisa + jasa 2% wajib bulan ini;
               pinjaman yang masih tempo 3 bulan belum wajib apa-apa. Satu tombol Bayar. */}
           {(({ modal: m }) => (
@@ -1018,7 +1181,7 @@ export default function PembayaranKantor({ videos = {}, profil = null, pembaruan
               aksi={
                 m.boleh_bayar &&
                 m.jumlah_aktif > 0 &&
-                !m.terkunci_modal && (
+                (m.periode_pilihan ?? []).length > 0 && (
                   <Button size="sm" className="w-full gap-1" onClick={() => setModalPilih(m)}>
                     <Plus className="w-4 h-4" /> Bayar angsuran
                   </Button>
@@ -1114,6 +1277,7 @@ export default function PembayaranKantor({ videos = {}, profil = null, pembaruan
 
       <DialogIuran buka={dialog === 'iuran'} onClosed={tutup} data={data} bulan={bulan} />
       <DialogUmrah buka={dialog === 'umrah'} onClosed={tutup} rekening={data?.rekening} />
+      <DialogSetoran st={dialog === 'setoran' ? k?.setoran : null} onClosed={tutup} rekening={data?.rekening} />
       <DialogModal
         m={modalPilih}
         rekening={data?.rekening}
