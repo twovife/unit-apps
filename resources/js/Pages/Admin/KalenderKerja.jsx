@@ -76,6 +76,24 @@ const KalenderKerja = ({ kalender, server_filter }) => {
     );
   };
 
+  // Baris harian sebulan untuk semua kantor alur baru - ditekan sesudah libur bulan ini beres.
+  const bangkitkan = async () => {
+    if (
+      !(await konfirmasi(
+        `Bangkitkan baris harian ${kalender.nama_periode} untuk semua kantor alur baru?\n\n` +
+          `${kalender.hari_kerja} hari kerja x semua kelompok. Baris yang sudah ada tidak disentuh. ` +
+          "Pastikan hari libur bulan ini sudah ditetapkan dulu.",
+      ))
+    )
+      return;
+
+    router.post(
+      route("kalender.bangkitkan"),
+      { periode: `${kalender.periode}-01` },
+      { preserveScroll: true },
+    );
+  };
+
   // Susun grid: baris minggu, kolom Senin..Minggu.
   const hari = kalender?.hari ?? [];
   const kotakKosongAwal = hari.length ? hari[0].urut_hari - 1 : 0;
@@ -100,6 +118,10 @@ const KalenderKerja = ({ kalender, server_filter }) => {
           </div>
 
           <div className="flex items-center gap-1">
+            <Button size="sm" className="mr-2" onClick={bangkitkan}>
+              <CalendarDays className="w-4 h-4 mr-1.5" />
+              Bangkitkan baris harian
+            </Button>
             <Button
               variant="outline"
               size="icon"

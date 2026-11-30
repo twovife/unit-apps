@@ -101,6 +101,64 @@ class TransactionDailyClosing extends Model
     }
 
 
+    /**
+     * Baris pertama yang lahir di suatu bulan (lewat jalur mana pun: input, cek KM,
+     * target D+7, rombak resort) melengkapi sebulan penuh untuk kantornya. Pengganti
+     * job closing:generate yang tidak pernah jalan karena VPS tanpa cron.
+     */
+    protected static function booted(): void
+    {
+        static::created(function (self $baris) {
+            $branchId = TransactionLoanOfficerGrouping::whereKey($baris->transaction_loan_officer_grouping_id)->value('branch_id');
+            if ($branchId) {
+                self::lengkapiBulan($baris->date, (int) $branchId);
+            }
+        });
+    }
+
+    /** Bangkitkan sebulan untuk satu kantor kalau barisnya di hari kerja belum lengkap. */
+    public static function lengkapiBulan($periode, int $branchId): int
+    {
+        $tanggal = WorkDay::hariKerjaBulan($periode)->map->toDateString()->all();
+        $gids = TransactionLoanOfficerGrouping::where('branch_id', $branchId)->pluck('id');
+        $ada = self::whereIn('transaction_loan_officer_grouping_id', $gids)->whereIn('date', $tanggal)->count();
+
+        return $ada < $gids->count() * count($tanggal) ? self::bangkitkanBulan($periode, $branchId) : 0;
+    }
+
+    /**
+     * Baris harian nol untuk semua kelompok x semua hari kerja bulan itu, hanya kantor
+     * alur baru yang mulainya sudah tiba. insertOrIgnore massal: baris yang ada (unik
+     * grouping+date) tidak disentuh, termasuk yang terkunci; tanpa event model.
+     *
+     * @return int jumlah baris baru
+     */
+    public static function bangkitkanBulan($periode, ?int $branchId = null): int
+    {
+        $periode = \Carbon\Carbon::parse($periode)->startOfMonth();
+        $tanggal = WorkDay::hariKerjaBulan($periode)->map->toDateString()->all();
+        $gids = TransactionLoanOfficerGrouping::query()
+            ->join('branches as b', 'b.id', '=', 'transaction_loan_officer_groupings.branch_id')
+            ->whereNotNull('b.mulai_pendataan_baru')
+            ->where('b.mulai_pendataan_baru', '<=', $periode->copy()->endOfMonth()->toDateString())
+            ->when($branchId, fn($q) => $q->where('b.id', $branchId))
+            ->pluck('transaction_loan_officer_groupings.id');
+
+        $sekarang = now();
+        $baru = 0;
+        foreach ($gids->chunk(100) as $potong) {
+            $isi = [];
+            foreach ($potong as $g) {
+                foreach ($tanggal as $t) {
+                    $isi[] = ['transaction_loan_officer_grouping_id' => $g, 'date' => $t, 'created_at' => $sekarang, 'updated_at' => $sekarang];
+                }
+            }
+            $baru += \Illuminate\Support\Facades\DB::table('transaction_daily_closings')->insertOrIgnore($isi);
+        }
+
+        return $baru;
+    }
+
     public function scopeTerkunci($query)
     {
         return $query->whereNotNull('kasir_lock_at');

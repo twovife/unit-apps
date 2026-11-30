@@ -120,6 +120,23 @@ class KalenderKerjaController extends Controller
         ));
     }
 
+    /** Baris harian sebulan untuk semua kantor alur baru, sesudah libur bulan itu ditetapkan. */
+    public function bangkitkan(Request $request)
+    {
+        $this->pastikanSuperuser();
+
+        $val = $request->validate(['periode' => ['required', 'date']]);
+        $periode = Carbon::parse($val['periode'])->startOfMonth();
+        $baru = \App\Models\TransactionDailyClosing::bangkitkanBulan($periode);
+
+        return back()->with('message', sprintf(
+            '%s: %d baris harian baru dibangkitkan (%d hari kerja). Baris yang sudah ada tidak disentuh.',
+            $periode->locale('id')->isoFormat('MMMM Y'),
+            $baru,
+            WorkDay::hariKerjaBulan($periode)->count()
+        ));
+    }
+
     public function terapkanSaran(Request $request)
     {
         $this->pastikanSuperuser();

@@ -335,6 +335,8 @@ Route::middleware('auth')->group(function () {
       Route::get('/libur', 'liburJson')->name('libur');
       Route::post('/', 'simpan')->name('simpan');
       Route::post('/terapkan-saran', 'terapkanSaran')->name('terapkan_saran');
+      // Baris harian sebulan untuk semua kantor alur baru (pengganti closing:generate terjadwal).
+      Route::post('/bangkitkan', 'bangkitkan')->name('bangkitkan');
     });
 
   // Ubah data nasabah: nama / NIK / No KK / alamat KTP (superuser, dicek di controller).

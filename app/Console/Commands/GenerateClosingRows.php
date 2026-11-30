@@ -9,7 +9,6 @@ use App\Models\TransactionLoanOfficerGrouping;
 use App\Models\WorkDay;
 use Carbon\Carbon;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\DB;
 
 /**
  * Membuat baris agregat HARIAN untuk satu periode, semuanya nol.
@@ -34,8 +33,9 @@ use Illuminate\Support\Facades\DB;
  * antara Y=null dan Y=0. Barisnya lahir saat serah terima (yang mengisi
  * `awal_*` dengan angka sungguhan) atau saat hari pertama dikunci.
  *
- * Perintah ini AMAN dijalankan berkali-kali — memakai firstOrCreate, jadi baris
- * yang sudah ada tidak disentuh sama sekali (termasuk yang sudah terkunci).
+ * Perintah ini AMAN dijalankan berkali-kali — TransactionDailyClosing::bangkitkanBulan
+ * memakai insertOrIgnore, jadi baris yang sudah ada tidak disentuh (termasuk yang
+ * terkunci). Jarang perlu: Kalender Kerja & baris pertama sebulan sudah membangkitkannya.
  *
  * Rancangan: .agents/agregasi_rekap.md §10, §12.2
  */
@@ -99,7 +99,7 @@ class GenerateClosingRows extends Command
 
             $jumlah = $kering
                 ? $groupings->count() * $hariKerja->count()
-                : $this->bangkitkan($groupings, $hariKerja);
+                : TransactionDailyClosing::bangkitkanBulan($periode, $branch->id);
 
             $total += $jumlah;
 
@@ -114,7 +114,7 @@ class GenerateClosingRows extends Command
         $this->newLine();
         $this->info(sprintf(
             '%s %d baris harian. Baris bulanan tidak dibuat di sini (lihat docblock).',
-            $kering ? 'Akan dibuat:' : 'Dibuat/sudah ada:',
+            $kering ? 'Akan dibuat (termasuk yang sudah ada):' : 'Baris baru:',
             $total
         ));
 
@@ -140,33 +140,12 @@ class GenerateClosingRows extends Command
             }
 
             if (!AgregasiScope::sudahMigrasi($branch->id)) {
-                $this->warn("  {$branch->unit} BELUM ditandai migrasi — dipaksa lewat --branch.");
+                $this->warn("  {$branch->unit} BELUM ditandai migrasi — tidak dibangkitkan (alur lama).");
             }
 
             return collect([$branch]);
         }
 
         return Branch::whereNotNull('mulai_pendataan_baru')->orderBy('unit')->get();
-    }
-
-    private function bangkitkan($groupings, $hariKerja): int
-    {
-        $jumlah = 0;
-
-        DB::transaction(function () use ($groupings, $hariKerja, &$jumlah) {
-            foreach ($groupings as $g) {
-                foreach ($hariKerja as $tanggal) {
-                    // firstOrCreate: baris yang sudah ada TIDAK disentuh, jadi
-                    // perintah ini aman diulang walau sebagian hari sudah terkunci.
-                    TransactionDailyClosing::firstOrCreate([
-                        'transaction_loan_officer_grouping_id' => $g->id,
-                        'date' => $tanggal->toDateString(),
-                    ]);
-                    $jumlah++;
-                }
-            }
-        });
-
-        return $jumlah;
     }
 }
