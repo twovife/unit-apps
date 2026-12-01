@@ -294,3 +294,17 @@ html {
     print-color-adjust: exact;
   }
 }
+
+/*
+ * Chrome < 104 / WebView & Samsung Internet lama tidak kenal properti `translate` / `scale`
+ * terpisah yang ditulis Tailwind 4: ikon "di tengah" (-translate-y-1/2) turun, panel geser
+ * tidak bergeser. Cadangan: tulis ulang sebagai `transform` dari variabel yang sama.
+ * (Warna oklch -> hex diurus Lightning CSS di vite.config.js.) Rotate tidak ikut: utilitasnya
+ * menulis nilai langsung tanpa variabel.
+ */
+@supports not (translate: 0) {
+  [class*='translate-'],
+  [class*='scale-'] {
+    transform: translate(var(--tw-translate-x, 0), var(--tw-translate-y, 0)) scale(var(--tw-scale-x, 1), var(--tw-scale-y, 1));
+  }
+}
