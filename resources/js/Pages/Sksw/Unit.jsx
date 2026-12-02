@@ -632,7 +632,7 @@ export default function SkswUnit({ branch, period, batch, data = [], unregistere
                               <span className="block text-[10px] sm:text-[11px] text-slate-500 mt-0.5 truncate leading-tight">
                                 {[row.employee.jabatan, row.employee.area ? `Area ${row.employee.area}` : null, row.nomor_rekening].filter(Boolean).join(' · ')}
                               </span>
-                              {row.belum_mutasi && <span className="block text-[10px] sm:text-[11px] font-semibold text-amber-700 leading-tight">(belum dimutasikan)</span>}
+                              {row.belum_mutasi && <span className="block text-[10px] sm:text-[11px] font-semibold text-amber-700 leading-tight">(belum dimutasikan dari {row.kantor_rekening ?? 'kantor lama'})</span>}
                               {row.employee.date_resign && <span className="inline-block mt-0.5 px-1 py-0.2 rounded text-[9px] font-bold bg-red-100 text-red-700">RESIGN</span>}
                             </div>
                           </div>

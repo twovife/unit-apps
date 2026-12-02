@@ -411,7 +411,7 @@ export default function SavingDetailDrawer({ savingId, employeeName, onClose }) 
             )}
             {tampil && detail.belum_mutasi && (
               <div className="w-full px-3 py-2 text-xs font-medium border rounded-md border-amber-200 bg-amber-50 text-amber-800">
-                SKSW karyawan ini belum dimutasikan ke kantor barunya. Lakukan Mutasi Kantor; setoran baru bisa diisi sesudahnya.
+                SKSW karyawan ini belum dimutasikan dari {saving.branch?.unit ?? 'kantor lama'}. Lakukan Mutasi Kantor; setoran baru bisa diisi sesudahnya.
               </div>
             )}
           </div>

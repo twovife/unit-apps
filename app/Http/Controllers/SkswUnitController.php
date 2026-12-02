@@ -489,7 +489,7 @@ class SkswUnitController extends Controller
             ->groupBy('saving_id');
 
         return Saving::query()
-            ->with(['employee.employment'])
+            ->with(['employee.employment', 'branch:id,unit'])
             ->whereIn('id', $savingIds)
             ->get()
             ->sortBy(fn (Saving $saving) => [
@@ -540,6 +540,7 @@ class SkswUnitController extends Controller
                     'sk_kredit_resign' => (int) ($sk?->kredit_resign ?? 0),
                     'is_active' => $saving->employee?->date_resign === null,
                     'belum_mutasi' => in_array((int) $saving->id, $belumMutasiIds, true),
+                    'kantor_rekening' => $saving->branch?->unit,
                 ];
             })
             ->all();
