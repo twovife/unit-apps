@@ -56,6 +56,24 @@ class Saving extends Model
         }
     }
 
+    /**
+     * Rekening bersaldo 0 ikut kantor karyawan saat ini (= app_laravel
+     * Saving::ikutKantorKaryawan, 2026-12-02): karyawan yang masuk lagi di kantor lain
+     * langsung bisa disetor tanpa mutasi. Rekening bersaldo tetap lewat mutasi.
+     *
+     * @return bool true kalau rekening dipindah
+     */
+    public function ikutKantorKaryawan(): bool
+    {
+        $karyawan = $this->employee()->whereNull('date_resign')->first(['id', 'branch_id']);
+        if (!$karyawan?->branch_id || (int) $karyawan->branch_id === (int) $this->branch_id
+            || $this->saldoSW() !== 0 || $this->saldoSK() !== 0) {
+            return false;
+        }
+
+        return $this->update(['branch_id' => $karyawan->branch_id]);
+    }
+
     public function saldoSK(): int
     {
         return (int) $this->transactions()

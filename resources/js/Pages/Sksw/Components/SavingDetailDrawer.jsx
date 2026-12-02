@@ -402,10 +402,16 @@ export default function SavingDetailDrawer({ savingId, employeeName, onClose }) 
                 {tampil ? [saving.branch?.unit, saving.employee.jabatan, saving.nomor_rekening ? `No. SKSW: ${saving.nomor_rekening}` : null].filter(Boolean).join(' · ') : 'Memuat data tabungan SKSW...'}
               </SheetDescription>
             </div>
-            {tampil && detail.boleh_input && (
+            {tampil && (detail.boleh_input || detail.boleh_mutasi) && (
               <div className="flex flex-wrap gap-2">
-                <TambahTransaksi saving={saving} onSelesai={selesai} />
-                <MutasiKantor saving={saving} onSelesai={selesai} />
+                {/* Belum dimutasikan: dari kantor baru hanya boleh Mutasi Kantor (mas 2026-12-02). */}
+                {detail.boleh_input && !detail.belum_mutasi && <TambahTransaksi saving={saving} onSelesai={selesai} />}
+                {detail.boleh_mutasi && <MutasiKantor saving={saving} onSelesai={selesai} />}
+              </div>
+            )}
+            {tampil && detail.belum_mutasi && (
+              <div className="w-full px-3 py-2 text-xs font-medium border rounded-md border-amber-200 bg-amber-50 text-amber-800">
+                SKSW karyawan ini belum dimutasikan ke kantor barunya. Lakukan Mutasi Kantor; setoran baru bisa diisi sesudahnya.
               </div>
             )}
           </div>

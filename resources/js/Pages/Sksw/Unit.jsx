@@ -1,5 +1,5 @@
 import { Head, router, usePage } from '@inertiajs/react';
-import { Lock, MapPin, Plus, Search, UserPlus } from 'lucide-react';
+import { ArrowRightLeft, Lock, MapPin, Plus, Search, UserPlus } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Badge } from '@/shadcn/ui/badge';
 import { Button } from '@/shadcn/ui/button';
@@ -450,6 +450,7 @@ export default function SkswUnit({ branch, period, batch, data = [], unregistere
   const { auth } = usePage().props;
   const bolehInput = ['kasir', 'stafkontrol', 'pusat', 'superuser'].some((r) => auth?.roles?.includes(r))
     && (batch?.status !== 'locked' || auth?.permissions?.includes('bypass-sksw-lock'));
+  const belumMutasi = data.filter((r) => r.belum_mutasi).length;
   const filteredData = useMemo(() => {
     const needle = search.trim().toLocaleLowerCase('id-ID');
     return needle
@@ -514,6 +515,16 @@ export default function SkswUnit({ branch, period, batch, data = [], unregistere
           </div>
         </div>
 
+        {((unregisteredEmployees.length > 0 && bolehInput) || belumMutasi > 0) && (
+        <div className={`grid gap-3 ${unregisteredEmployees.length > 0 && bolehInput && belumMutasi > 0 ? 'md:grid-cols-2' : ''}`}>
+        {belumMutasi > 0 && (
+          <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50/80 px-4 py-3 text-sm text-amber-900">
+            <ArrowRightLeft className="size-4 text-amber-600 shrink-0" />
+            <span>
+              Terdeteksi <strong>{belumMutasi} karyawan</strong> SKSW belum dimutasikan. Klik namanya lalu pilih Mutasi Kantor.
+            </span>
+          </div>
+        )}
         {unregisteredEmployees.length > 0 && bolehInput && (
           <div className="flex items-center justify-between rounded-lg border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-sm text-emerald-900">
             <div className="flex items-center gap-2">
@@ -530,6 +541,8 @@ export default function SkswUnit({ branch, period, batch, data = [], unregistere
               <UserPlus className="size-3.5" /> Buka Tabungan SKSW
             </Button>
           </div>
+        )}
+        </div>
         )}
 
         {!branch ? (
@@ -593,14 +606,18 @@ export default function SkswUnit({ branch, period, batch, data = [], unregistere
                     <TableRow
                       key={row.saving_id}
                       className={`group transition-colors ${
-                        !row.is_active
+                        row.belum_mutasi
+                          ? 'bg-amber-50 hover:bg-amber-100/70 text-slate-600'
+                          : !row.is_active
                           ? 'bg-red-50/70 hover:bg-red-100/70 text-slate-600'
                           : 'odd:bg-white even:bg-slate-50/80 hover:bg-amber-50/70'
                       }`}
                     >
                       <TableCell
                         className={`sticky left-0 z-10 border-r border-slate-200/90 w-36 min-w-36 max-w-36 sm:w-56 sm:min-w-56 sm:max-w-none px-2 py-2 sm:px-3 sm:py-2.5 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] ${
-                          !row.is_active
+                          row.belum_mutasi
+                            ? 'bg-amber-50 group-hover:bg-amber-100'
+                            : !row.is_active
                             ? 'bg-red-50/95 group-hover:bg-red-100'
                             : 'bg-white group-odd:bg-white group-even:bg-slate-50 group-hover:bg-amber-50'
                         }`}
@@ -615,6 +632,7 @@ export default function SkswUnit({ branch, period, batch, data = [], unregistere
                               <span className="block text-[10px] sm:text-[11px] text-slate-500 mt-0.5 truncate leading-tight">
                                 {[row.employee.jabatan, row.employee.area ? `Area ${row.employee.area}` : null, row.nomor_rekening].filter(Boolean).join(' · ')}
                               </span>
+                              {row.belum_mutasi && <span className="block text-[10px] sm:text-[11px] font-semibold text-amber-700 leading-tight">(belum dimutasikan)</span>}
                               {row.employee.date_resign && <span className="inline-block mt-0.5 px-1 py-0.2 rounded text-[9px] font-bold bg-red-100 text-red-700">RESIGN</span>}
                             </div>
                           </div>
@@ -640,8 +658,8 @@ export default function SkswUnit({ branch, period, batch, data = [], unregistere
                           cellClass = 'text-rose-700 font-medium';
                         }
                         return (
-                          <TableCell key={key} className={`text-right tabular-nums px-3 py-2 whitespace-nowrap ${cellClass}`}>
-                            {rupiah(value)}
+                          <TableCell key={key} className={`text-right tabular-nums px-3 py-2 whitespace-nowrap ${row.belum_mutasi ? 'text-slate-300' : cellClass}`}>
+                            {row.belum_mutasi ? '–' : rupiah(value)}
                           </TableCell>
                         );
                       })}
@@ -681,7 +699,7 @@ export default function SkswUnit({ branch, period, batch, data = [], unregistere
         )}
       </div>
       <SavingDetailDrawer savingId={selectedSaving?.saving_id ?? null} employeeName={selectedSaving?.employee?.nama_karyawan} onClose={() => setSelectedSaving(null)} />
-      <DialogSetoran open={inputBuka} onClose={() => setInputBuka(false)} rows={data.filter((r) => r.is_active)} period={period} />
+      <DialogSetoran open={inputBuka} onClose={() => setInputBuka(false)} rows={data.filter((r) => r.is_active && !r.belum_mutasi)} period={period} />
       <DialogBukaRekening open={bukaRekeningBuka} onClose={() => setBukaRekeningBuka(false)} unregisteredEmployees={unregisteredEmployees} branch={branch} />
     </>
   );

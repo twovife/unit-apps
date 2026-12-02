@@ -31,6 +31,12 @@ class SkswUnitController extends Controller
             )
             ->first();
         $period = $validated['period'] ?? Carbon::now()->format('Y-m');
+        // Karyawan aktif kantor ini yang rekeningnya (saldo 0) masih tercatat di kantor lain -> ikut pindah.
+        if ($branch) {
+            Saving::query()->where('branch_id', '!=', $branch->id)
+                ->whereHas('employee', fn ($q) => $q->where('branch_id', $branch->id)->whereNull('date_resign'))
+                ->get()->each->ikutKantorKaryawan();
+        }
         $data = $branch ? $this->reportForBranch($branch->id, $period) : [];
 
         $unregisteredEmployees = $branch
@@ -124,6 +130,8 @@ class SkswUnitController extends Controller
                 'branch' => $saving->branch ? ['id' => $saving->branch->id, 'unit' => $saving->branch->unit] : null,
             ],
             'boleh_input' => $this->bolehInput() && (int) $saving->branch_id === (int) $scope->branch_id,
+            'belum_mutasi' => $this->belumMutasiKe($saving, (int) $scope->branch_id),
+            'boleh_mutasi' => $this->bolehInput() && ((int) $saving->branch_id === (int) $scope->branch_id || $this->belumMutasiKe($saving, (int) $scope->branch_id)),
             'transactions' => $transactions->map(fn(SavingTransaction $tx) => [
                 'id' => $tx->id,
                 'jenis' => $tx->jenis,
@@ -231,7 +239,7 @@ class SkswUnitController extends Controller
             $saving->update(['branch_id' => $tujuan]);
             return back()->with('message', 'Saldo SKSW Rp 0; rekening dipindah ke ' . (Branch::whereKey($tujuan)->value('unit') ?? 'kantor tujuan') . '.');
         }
-        $fromBatch = $this->siapTulis($saving, $data['transaction_date']);
+        $fromBatch = $this->siapTulis($saving, $data['transaction_date'], true);
         $toBatch = SavingBatch::firstOrCreate(['branch_id' => $tujuan, 'period' => $fromBatch->period], ['status' => 'open']);
         if ($toBatch->status === 'locked') {
             throw ValidationException::withMessages(['transaction_date' => "Batch periode {$fromBatch->period} kantor tujuan sudah dikunci. Hubungi kantor pusat."]);
@@ -320,6 +328,7 @@ class SkswUnitController extends Controller
         foreach ($items as $i) {
             $saving = $savings->get((int) $i['saving_id']);
             $nama = $saving?->employee?->nama_karyawan ?? ('rekening ' . $i['saving_id']);
+            $saving?->ikutKantorKaryawan(); // saldo 0 -> ikut kantor karyawan sebelum dicek
             if (!$saving || (int) $saving->branch_id !== $branchId) {
                 $galat[] = "{$nama}: rekening bukan milik kantor aktif.";
                 continue;
@@ -419,7 +428,16 @@ class SkswUnitController extends Controller
             ->map(fn ($id) => (int) $id)
             ->all();
 
-        $savingIds = array_values(array_unique(array_merge($activeSavingIds, $openingSavingIds, $currentBranchSavingIds)));
+        // Karyawan aktif kantor ini yang rekeningnya (bersaldo) belum ikut dimutasi: tampil
+        // "(belum dimutasikan)", hanya bisa Mutasi (mas 2026-12-02). Saldo 0 sudah ikut sendiri.
+        $belumMutasiIds = Saving::query()
+            ->where('branch_id', '!=', $branchId)
+            ->whereHas('employee', fn ($query) => $query->where('branch_id', $branchId)->whereNull('date_resign'))
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+
+        $savingIds = array_values(array_unique(array_merge($activeSavingIds, $openingSavingIds, $currentBranchSavingIds, $belumMutasiIds)));
 
         if ($savingIds === []) {
             return [];
@@ -481,7 +499,7 @@ class SkswUnitController extends Controller
                 mb_strtolower($saving->employee?->nama_karyawan ?? ''),
             ])
             ->values()
-            ->map(function (Saving $saving) use ($openingBalances, $monthlyMovements) {
+            ->map(function (Saving $saving) use ($openingBalances, $monthlyMovements, $belumMutasiIds) {
                 $moves = $monthlyMovements->get($saving->id, collect())->keyBy('jenis');
                 $sw = $moves->get('SW');
                 $sk = $moves->get('SK');
@@ -521,6 +539,7 @@ class SkswUnitController extends Controller
                     'sk_kredit_mutasi' => (int) ($sk?->kredit_mutasi ?? 0),
                     'sk_kredit_resign' => (int) ($sk?->kredit_resign ?? 0),
                     'is_active' => $saving->employee?->date_resign === null,
+                    'belum_mutasi' => in_array((int) $saving->id, $belumMutasiIds, true),
                 ];
             })
             ->all();
@@ -535,6 +554,7 @@ class SkswUnitController extends Controller
     private function pastikanRekeningKantor(Saving $saving, int $branchId): void
     {
         $terkait = (int) $saving->branch_id === $branchId
+            || $this->belumMutasiKe($saving, $branchId)
             || SavingTransaction::where('saving_id', $saving->id)->where('branch_id', $branchId)->exists()
             || DB::table('saving_monthly_snapshots')->where('saving_id', $saving->id)->where('branch_id', $branchId)->exists();
         abort_unless($terkait, 404);
@@ -545,15 +565,20 @@ class SkswUnitController extends Controller
      * batch bulan itu terbuka (tanpa bypass), tidak mundur sebelum bulan
      * transaksi terakhir. Mengembalikan batch bulan itu.
      */
-    private function siapTulis(Saving $saving, string $tanggal): SavingBatch
+    private function siapTulis(Saving $saving, string $tanggal, bool $mutasi = false): SavingBatch
     {
         abort_unless($this->bolehInput(), 403, 'Input SKSW untuk kasir, staf kontrol, pusat, dan superuser.');
         $branchId = (int) AuthScope::resolve()->branch_id;
         $this->authorizeBranch($branchId);
-        abort_unless((int) $saving->branch_id === $branchId, 403, 'Rekening ini bukan milik kantor aktif.');
+        // Kantor baru karyawan boleh memutasi rekening yang tertinggal, tapi tidak bertransaksi.
+        if (!$mutasi && $this->belumMutasiKe($saving, $branchId)) {
+            throw ValidationException::withMessages(['transaction_date' => 'SKSW karyawan ini belum dimutasikan ke kantor barunya. Lakukan Mutasi Kantor dulu.']);
+        }
+        abort_unless((int) $saving->branch_id === $branchId || ($mutasi && $this->belumMutasiKe($saving, $branchId)), 403, 'Rekening ini bukan milik kantor aktif.');
 
         $period = Carbon::parse($tanggal)->format('Y-m');
-        $batch = SavingBatch::firstOrCreate(['branch_id' => $branchId, 'period' => $period], ['status' => 'open']);
+        // Batch kantor rekening (= kantor aktif, kecuali mutasi dari kantor baru: batch kantor asal).
+        $batch = SavingBatch::firstOrCreate(['branch_id' => (int) $saving->branch_id, 'period' => $period], ['status' => 'open']);
         if ($batch->status === 'locked') {
             throw ValidationException::withMessages(['transaction_date' => "Batch periode {$period} sudah dikunci. Hubungi kantor pusat."]);
         }
@@ -632,6 +657,13 @@ class SkswUnitController extends Controller
         SavingBatch::firstOrCreate(['branch_id' => $branchId, 'period' => $period], ['status' => 'open']);
 
         return back()->with('message', "Rekening SKSW untuk {$employee->nama_karyawan} berhasil didaftarkan.");
+    }
+
+    /** Rekening tertinggal di kantor lama, karyawannya (aktif) sudah di $branchId. */
+    private function belumMutasiKe(Saving $saving, int $branchId): bool
+    {
+        return (int) $saving->branch_id !== $branchId
+            && $saving->employee()->where('branch_id', $branchId)->whereNull('date_resign')->exists();
     }
 
     private function authorizeBranch(int $branchId): void
