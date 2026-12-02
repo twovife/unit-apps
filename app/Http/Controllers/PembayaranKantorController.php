@@ -71,7 +71,7 @@ class PembayaranKantorController extends Controller
             'unit' => $branch->unit,
             'bulan' => $periode,
             'boleh_bayar' => $this->bolehBayar($branch->id),
-            'rekening' => DB::table('rekening_tujuan')->whereNull('deleted_at')->orderBy('nomor')->get(['id', 'nomor', 'atas_nama', 'keterangan']),
+            'rekening' => DB::table('rekening_tujuan')->where($this->rekeningKantor($branch->id))->orderBy('nomor')->get(['id', 'nomor', 'atas_nama', 'keterangan']),
             'tugas' => $this->tugas($branch->id),
             'kartu' => [
                 'tabungan' => $this->iuran('tb_contributions', 'tb', $branch, $bulan, self::TARGET_TABUNGAN, $this->tenggangTb($branch, $periode)),
@@ -94,7 +94,7 @@ class PembayaranKantorController extends Controller
         $data = $request->validate([
             'period' => ['required', 'date_format:Y-m'],
             'payment_date' => ['required', 'date', 'before_or_equal:today'],
-            'rekening_id' => ['required', 'exists:rekening_tujuan,id,deleted_at,NULL'],
+            'rekening_id' => $this->aturanRekening($branch->id),
             'bukti' => array_merge(['required'], Unggahan::ATURAN),
             'notes' => ['nullable', 'string', 'max:255'],
             'tb' => ['boolean'],
@@ -157,7 +157,7 @@ class PembayaranKantorController extends Controller
         $data = $request->validate([
             'tanggal' => ['required', 'date', 'before_or_equal:today'],
             'amount' => ['required', 'integer', 'min:1'],
-            'rekening_id' => ['required', 'exists:rekening_tujuan,id,deleted_at,NULL'],
+            'rekening_id' => $this->aturanRekening($branch->id),
             'notes' => ['nullable', 'string', 'max:255'],
             'bukti' => array_merge(['required'], Unggahan::ATURAN),
         ], ['tanggal.before_or_equal' => 'Tanggal setor tidak boleh di masa depan.', 'rekening_id.required' => 'Pilih rekening tujuan.'] + Unggahan::pesan('bukti'));
@@ -220,7 +220,7 @@ class PembayaranKantorController extends Controller
             'periode' => ['required', 'in:' . implode(',', array_column($this->periodeSetoran($branch->id), 'nilai'))],
             'tanggal' => ['required', 'date', 'before_or_equal:today', 'after_or_equal:' . ($periodeOk ? $request->input('periode') . '-01' : 'today')],
             'amount' => ['required', 'integer', 'min:1'],
-            'rekening_id' => ['required', 'exists:rekening_tujuan,id,deleted_at,NULL'],
+            'rekening_id' => $this->aturanRekening($branch->id),
             'notes' => ['nullable', 'string', 'max:255'],
             'bukti' => array_merge(['required'], Unggahan::ATURAN),
         ], [
@@ -341,7 +341,7 @@ class PembayaranKantorController extends Controller
             'nominal' => ['required', 'integer', 'min:1'],
             'periode' => ['required', 'in:' . implode(',', array_column(self::periodeModal(), 'nilai'))],
             'payment_date' => ['required', 'date', 'before_or_equal:today', 'after_or_equal:' . (preg_match('/^\d{4}-\d{2}$/', (string) $request->input('periode')) ? $request->input('periode') . '-01' : 'today')],
-            'rekening_id' => ['required', 'exists:rekening_tujuan,id,deleted_at,NULL'],
+            'rekening_id' => $this->aturanRekening($branch->id),
             'notes' => ['nullable', 'string', 'max:255'],
             'bukti' => array_merge(['required'], Unggahan::ATURAN),
         ], [
@@ -853,6 +853,24 @@ class PembayaranKantorController extends Controller
     }
 
     // ------------------------------------------------------------------
+
+    /**
+     * Rekening tujuan yang boleh dipakai kantor ini, = app_laravel RekeningTujuan::aturan.
+     * Rekening tanpa baris di rekening_tujuan_branch berlaku untuk semua kantor.
+     */
+    private function rekeningKantor(int $branchId): \Closure
+    {
+        $kaitan = fn($s) => $s->from('rekening_tujuan_branch as rb')->whereColumn('rb.rekening_id', 'rekening_tujuan.id');
+
+        return fn($q) => $q->whereNull('rekening_tujuan.deleted_at')->where(fn($w) => $w
+            ->whereNotExists($kaitan)
+            ->orWhereExists(fn($s) => $kaitan($s)->where('rb.branch_id', $branchId)));
+    }
+
+    private function aturanRekening(int $branchId): array
+    {
+        return ['required', \Illuminate\Validation\Rule::exists('rekening_tujuan', 'id')->where($this->rekeningKantor($branchId))];
+    }
 
     private function kantor(): Branch
     {
