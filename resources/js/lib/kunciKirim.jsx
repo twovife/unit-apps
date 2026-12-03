@@ -7,7 +7,8 @@ import Loading from '@/Components/Loading';
 // ganda (ketuk berkali-kali). Inertia v1 memakai instance axios bawaan, jadi satu
 // interceptor menangkap router.post/form.post dan axios.post sekaligus.
 //
-// Permintaan Inertia selalu dikunci. axios biasa hanya bila dipicu klik/submit
+// Permintaan Inertia selalu dikunci, kecuali yang membawa header X-Tanpa-Kunci (sel
+// buku angsuran: simpan antre di belakang, kasir lanjut mengetik). axios biasa hanya bila dipicu klik/submit
 // <= 1 detik sebelumnya: pencarian sambil mengetik (NIK) atau pratinjau
 // otomatis tidak boleh mengunci layar.
 
@@ -39,7 +40,7 @@ const ubah = (n) => {
 axios.interceptors.request.use((config) => {
   const method = (config.method ?? 'get').toLowerCase();
   const baruDiklik = tombol && Date.now() - tombol.waktu < 1000 && tombol.el.isConnected;
-  if (method === 'get' || !(config.headers?.['X-Inertia'] || baruDiklik)) return config;
+  if (method === 'get' || config.headers?.['X-Tanpa-Kunci'] || !(config.headers?.['X-Inertia'] || baruDiklik)) return config;
 
   config.__kunci = true;
   ubah(1);

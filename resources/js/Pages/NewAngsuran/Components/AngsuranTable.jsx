@@ -139,22 +139,36 @@ const SelBeku = ({ r, d, v, kelas, rute = "migrasi.koreksi_beku_sel" }) => {
   const [ubah, setUbah] = useState(false);
   const [nilai, setNilai] = useState(String(v || ""));
   const [simpan, setSimpan] = useState(false);
-  useEffect(() => setNilai(String(v || "")), [v]);
+  // Selama menunggu giliran simpan, muat ulang dari sel lain tidak boleh menimpa ketikan.
+  useEffect(() => {
+    if (!simpan) setNilai(String(v || ""));
+  }, [v, simpan]);
 
+  // Tanpa kunci layar: nilai langsung tampil, simpan antre di belakang (satu per satu,
+  // karena Inertia membatalkan kunjungan yang masih jalan), kasir lanjut ke sel berikut.
   const kirim = () => {
     setUbah(false);
     const baru = Number(String(nilai).replace(/\D/g, "") || 0);
     if (baru === Number(v || 0)) return;
-    router.post(
-      route(rute),
-      { loan_id: r.id, tanggal: d, nominal: baru },
-      {
-        preserveScroll: true,
-        preserveState: true,
-        onStart: () => setSimpan(true),
-        onFinish: () => setSimpan(false),
-        onError: () => setNilai(String(v || "")),
-      },
+    setSimpan(true);
+    antrianSel = antrianSel.then(
+      () =>
+        new Promise((selesai) =>
+          router.post(
+            route(rute),
+            { loan_id: r.id, tanggal: d, nominal: baru },
+            {
+              preserveScroll: true,
+              preserveState: true,
+              headers: { "X-Tanpa-Kunci": "1" },
+              onError: () => setNilai(String(v || "")),
+              onFinish: () => {
+                setSimpan(false);
+                selesai();
+              },
+            },
+          ),
+        ),
     );
   };
 
@@ -182,7 +196,9 @@ const SelBeku = ({ r, d, v, kelas, rute = "migrasi.koreksi_beku_sel" }) => {
           }}
         />
       ) : simpan ? (
-        <span className="text-slate-400">…</span>
+        <span className="text-slate-400 animate-pulse" title="Menyimpan…">
+          {Number(nilai) ? <FormatNumbering ribuan value={Number(nilai)} /> : "–"}
+        </span>
       ) : v ? (
         <FormatNumbering ribuan value={v} />
       ) : (
@@ -318,6 +334,10 @@ const emberDi = (drop, lihat) => {
 // atasKepala: posisi sticky header kalau halaman punya baris sticky lain di atasnya.
 /** Posisi geser terakhir sebelum kirim data (bertahan saat tabel dipasang ulang). */
 let posisiTerakhir = null;
+/** Antrean simpan sel buku (berurutan). */
+let antrianSel = Promise.resolve();
+/** Sorotan terakhir yang sudah digeser ke tengah (tidak diulang tiap muat ulang). */
+let sorotDigeser = null;
 
 const AngsuranTable = ({ dateOfWeek, datas, sorot: sorotProp = null, diDrawer = false, tanpaDrop = false, bolehHapus = false, nikMacetLama = null, selRute = null, mundur = null, onMundur = null, maksMundur = MAKS_BULAN, atasKepala = null }) => {
   const { auth } = usePage().props;
@@ -466,14 +486,27 @@ const AngsuranTable = ({ dateOfWeek, datas, sorot: sorotProp = null, diDrawer = 
     const g = posisiTerakhir;
     if (!g || g.path !== window.location.pathname || !badan.current) return;
     badan.current.scrollLeft = g.x;
+    badan.current.scrollTop = g.yKotak;
     samakanGeser();
     window.scrollTo(0, g.y);
   };
   useLayoutEffect(pulihkan, []);
+
+  // Kotak isi setinggi sisa layar (di bawah header sticky), supaya batang geser
+  // samping selalu kelihatan di bawah layar, bukan di ujung tabel. Di drawer tidak.
+  const [tinggiAtas, setTinggiAtas] = useState(null);
+  useLayoutEffect(() => {
+    if (diDrawer || !kepala.current) return;
+    const ukur = () => setTinggiAtas((parseFloat(getComputedStyle(kepala.current).top) || 0) + kepala.current.offsetHeight);
+    ukur();
+    const ro = new ResizeObserver(ukur);
+    ro.observe(kepala.current);
+    return () => ro.disconnect();
+  }, [diDrawer]);
   useEffect(() => {
     const lepasAwal = router.on("before", (e) => {
-      if (e.detail.visit.method !== "get" && badan.current) {
-        posisiTerakhir = { path: window.location.pathname, x: badan.current.scrollLeft, y: window.scrollY };
+      if (e.detail.visit.method !== "get" && !e.detail.visit.preserveState && badan.current) {
+        posisiTerakhir = { path: window.location.pathname, x: badan.current.scrollLeft, yKotak: badan.current.scrollTop, y: window.scrollY };
       }
     });
     const lepasAkhir = router.on("finish", () => {
@@ -497,12 +530,25 @@ const AngsuranTable = ({ dateOfWeek, datas, sorot: sorotProp = null, diDrawer = 
   // ?sorot=YYYY-MM-DD (dari storting Rekap 1): kolom tanggal itu disorot dan
   // digeser ke tengah layar, supaya kasir langsung tahu storting mana yang dicek.
   const sorot = sorotProp ?? new URLSearchParams(window.location.search).get('sorot');
+  // Digeser ke sorotan HANYA saat sorotan baru dipilih (atau bulannya ganti). Sesudah
+  // simpan, data dimuat ulang dengan sorotan yang sama: posisi geser terakhir dipertahankan.
+  const kunciSorot = sorot ? `${sorot}|${(dateOfWeek ?? []).join(',')}` : null;
   useEffect(() => {
-    if (!sorot || !kepala.current || !badan.current) return;
+    if (!kunciSorot) {
+      sorotDigeser = null;
+      return;
+    }
+    if (kunciSorot === sorotDigeser || !kepala.current || !badan.current) return;
+    sorotDigeser = kunciSorot;
     const el = kepala.current.querySelector('[data-sorot="1"]');
     if (el) badan.current.scrollLeft = Math.max(0, el.offsetLeft - badan.current.clientWidth / 2);
     samakanGeser();
-  }, [sorot, dateOfWeek]);
+  }, [kunciSorot]);
+  // Keluar dari halaman: lupakan sorotan, supaya datang lagi digeser lagi. Dipasang ulang
+  // karena simpan (posisi sedang disimpan): tetap diingat.
+  useEffect(() => () => {
+    if (!posisiTerakhir) sorotDigeser = null;
+  }, []);
   const kelasSorot = (k) => (sorot && k.jenis === 'tgl' && k.d === sorot ? 'bg-green-200 ring-1 ring-inset ring-green-500' : '');
 
   const [triggeredId, setTriggeredId] = useState(null);
@@ -589,7 +635,12 @@ const AngsuranTable = ({ dateOfWeek, datas, sorot: sorotProp = null, diDrawer = 
         </Table>
       </div>
 
-      <div ref={badan} onScroll={samakanGeser} className="overflow-x-auto overscroll-x-contain scrollbar-thin">
+      <div
+        ref={badan}
+        onScroll={samakanGeser}
+        style={tinggiAtas ? { maxHeight: `calc(100dvh - ${tinggiAtas}px)` } : undefined}
+        className={`${tinggiAtas ? "overflow-auto overscroll-x-contain" : "overflow-x-auto overscroll-x-contain"} scrollbar-thin scrollbar-track-transparent scrollbar-thumb-slate-400/40`}
+      >
         <Table className="w-full text-xs table-fixed" style={{ minWidth: lebarMin }}>
           {colgroup}
 
