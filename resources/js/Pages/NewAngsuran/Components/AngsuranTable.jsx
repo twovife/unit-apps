@@ -1,4 +1,4 @@
-import React, { useContext, useEffect, useRef, useState } from "react";
+import React, { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/shadcn/ui/table";
 import FormatNumbering from "@/Components/shadcn/FormatNumbering";
 import dayjs from "dayjs";
@@ -316,6 +316,9 @@ const emberDi = (drop, lihat) => {
 // selRute: sel tanggal bisa diisi langsung lewat rute ini (Perbaikan Angsuran).
 // mundur/onMundur: jumlah bulan lalu dikendalikan halaman (datanya dimuat server).
 // atasKepala: posisi sticky header kalau halaman punya baris sticky lain di atasnya.
+/** Posisi geser terakhir sebelum kirim data (bertahan saat tabel dipasang ulang). */
+let posisiTerakhir = null;
+
 const AngsuranTable = ({ dateOfWeek, datas, sorot: sorotProp = null, diDrawer = false, tanpaDrop = false, bolehHapus = false, nikMacetLama = null, selRute = null, mundur = null, onMundur = null, maksMundur = MAKS_BULAN, atasKepala = null }) => {
   const { auth } = usePage().props;
   // Filter dari halaman, atau dari drawer (FilterAngsuranContext).
@@ -455,6 +458,42 @@ const AngsuranTable = ({ dateOfWeek, datas, sorot: sorotProp = null, diDrawer = 
     if (kepala.current && badan.current) kepala.current.scrollLeft = badan.current.scrollLeft;
   };
 
+  // Posisi geser (x tabel, y halaman) tetap sesudah input apa pun: banyak dialog bayar /
+  // pemutihan / hapus memakai useForm tanpa preserveState, jadi tabel dipasang ulang dan
+  // gesernya kembali ke awal. Disimpan sebelum kirim (non-GET), dipulihkan saat tabel
+  // baru terpasang dan sekali lagi sesudah Inertia selesai (Inertia menggulir ke atas).
+  const pulihkan = () => {
+    const g = posisiTerakhir;
+    if (!g || g.path !== window.location.pathname || !badan.current) return;
+    badan.current.scrollLeft = g.x;
+    samakanGeser();
+    window.scrollTo(0, g.y);
+  };
+  useLayoutEffect(pulihkan, []);
+  useEffect(() => {
+    const lepasAwal = router.on("before", (e) => {
+      if (e.detail.visit.method !== "get" && badan.current) {
+        posisiTerakhir = { path: window.location.pathname, x: badan.current.scrollLeft, y: window.scrollY };
+      }
+    });
+    const lepasAkhir = router.on("finish", () => {
+      if (!posisiTerakhir) return;
+      requestAnimationFrame(() => {
+        pulihkan();
+        posisiTerakhir = null;
+      });
+    });
+    // Geser mentok kiri/kanan tidak boleh jadi gestur back/forward browser.
+    const html = document.documentElement;
+    const lama = html.style.overscrollBehaviorX;
+    html.style.overscrollBehaviorX = "none";
+    return () => {
+      lepasAwal();
+      lepasAkhir();
+      html.style.overscrollBehaviorX = lama;
+    };
+  }, []);
+
   // ?sorot=YYYY-MM-DD (dari storting Rekap 1): kolom tanggal itu disorot dan
   // digeser ke tengah layar, supaya kasir langsung tahu storting mana yang dicek.
   const sorot = sorotProp ?? new URLSearchParams(window.location.search).get('sorot');
@@ -464,7 +503,7 @@ const AngsuranTable = ({ dateOfWeek, datas, sorot: sorotProp = null, diDrawer = 
     if (el) badan.current.scrollLeft = Math.max(0, el.offsetLeft - badan.current.clientWidth / 2);
     samakanGeser();
   }, [sorot, dateOfWeek]);
-  const kelasSorot = (k) => (sorot && k.jenis === 'tgl' && k.d === sorot ? 'bg-yellow-200 ring-1 ring-inset ring-yellow-400' : '');
+  const kelasSorot = (k) => (sorot && k.jenis === 'tgl' && k.d === sorot ? 'bg-green-200 ring-1 ring-inset ring-green-500' : '');
 
   const [triggeredId, setTriggeredId] = useState(null);
   // Buku Angsuran Beku: NIK diklik -> ganti nasabah pinjaman itu (sama dengan menu Ganti Nasabah).
@@ -539,7 +578,7 @@ const AngsuranTable = ({ dateOfWeek, datas, sorot: sorotProp = null, diDrawer = 
                 key={i}
                 data-sorot={kelasSorot(k) ? '1' : undefined}
                 className={`${th} text-right ${k.jenis === "tgl" ? "w-14 font-normal" : k.jenis === "md" ? "w-14" : "w-20"} ${garis(k)} ${
-                  kelasSorot(k) ? 'bg-yellow-300 text-yellow-950 font-bold' : ''
+                  kelasSorot(k) ? 'bg-green-300 text-green-950 font-bold' : ''
                 }`}
               >
                 {k.label}
@@ -550,7 +589,7 @@ const AngsuranTable = ({ dateOfWeek, datas, sorot: sorotProp = null, diDrawer = 
         </Table>
       </div>
 
-      <div ref={badan} onScroll={samakanGeser} className="overflow-x-auto scrollbar-thin">
+      <div ref={badan} onScroll={samakanGeser} className="overflow-x-auto overscroll-x-contain scrollbar-thin">
         <Table className="w-full text-xs table-fixed" style={{ minWidth: lebarMin }}>
           {colgroup}
 
