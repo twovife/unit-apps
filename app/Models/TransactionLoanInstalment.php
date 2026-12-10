@@ -30,9 +30,39 @@ class TransactionLoanInstalment extends Model
       sprintf('%s Rp %s', $aksi, number_format((int) $nominal, 0, ',', '.')));
   }
 
+  /**
+   * Pinjaman yang sudah dilunasi drop pelunasan (topup) tertutup: angsuran
+   * lain tidak boleh ditambah/diubah/dihapus, karena nominal pelunasan sudah
+   * dipotong dari drop baru dan tidak ikut berubah -> saldo hidup lagi dan
+   * nasabah tertagih dua kali. Angsuran pelunasan sendiri lolos (dibongkar
+   * lewat reset/hapus drop pengganti, sesudah itu pinjaman bebas lagi).
+   */
+  private static function tolakKalauSudahDilunasiTopup(self $angsuran, $loanId): void
+  {
+    if ($angsuran->settled_by_loan_id || $angsuran->getOriginal('settled_by_loan_id')) {
+      return;
+    }
+    $pengganti = self::where('transaction_loan_id', $loanId)
+      ->whereNotNull('settled_by_loan_id')
+      ->value('settled_by_loan_id');
+    if ($pengganti) {
+      throw new \DomainException("Pinjaman ini sudah dilunasi drop pelunasan #{$pengganti} - hapus/reset drop itu dulu.");
+    }
+  }
+
   protected static function boot()
   {
     parent::boot();
+
+    // Paling awal: tolak sebelum hook lain membuka gembok / menulis log.
+    static::creating(fn(self $a) => self::tolakKalauSudahDilunasiTopup($a, $a->transaction_loan_id));
+    static::updating(function (self $a) {
+      self::tolakKalauSudahDilunasiTopup($a, $a->getOriginal('transaction_loan_id'));
+      if ($a->isDirty('transaction_loan_id')) {
+        self::tolakKalauSudahDilunasiTopup($a, $a->transaction_loan_id);
+      }
+    });
+    static::deleting(fn(self $a) => self::tolakKalauSudahDilunasiTopup($a, $a->transaction_loan_id));
 
     // Penjaga terakhir untuk semua jalur tulis (bayar, fastcreate, sinkron, batch).
     static::creating(function (self $angsuran) {

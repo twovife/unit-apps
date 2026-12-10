@@ -47,6 +47,12 @@ class Handler extends ExceptionHandler
             //
         });
 
+        // Penolakan aturan bisnis dari model (mis. pinjaman sudah dilunasi topup)
+        // yang tidak ditangkap controller: tampilkan pesannya, bukan halaman 500.
+        $this->renderable(fn(\DomainException $e, $request) => $request->expectsJson()
+            ? response()->json(['message' => $e->getMessage()], 422)
+            : back(303)->withErrors($e->getMessage()));
+
         // 419 (token CSRF kedaluwarsa, biasanya sesi habis): jangan tampilkan
         // halaman error di popup Inertia. Sesi habis -> ke login dengan pesan;
         // masih login (mis. token basi dari tab lain) -> kembali ke halaman tadi.

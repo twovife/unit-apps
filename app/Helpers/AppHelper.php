@@ -493,6 +493,11 @@ class AppHelper
    */
   public static function pesanGagal(\Throwable $e, string $umum): string
   {
+    // DomainException = penolakan aturan bisnis dari model (pesannya untuk pemakai).
+    if ($e instanceof \DomainException) {
+      return $e->getMessage();
+    }
+
     return $e instanceof \Illuminate\Database\QueryException && $e->getCode() === '45000'
       ? ($e->errorInfo[2] ?? $umum)
       : $umum;
