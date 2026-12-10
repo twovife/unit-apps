@@ -222,6 +222,88 @@ class Gembok
         ]);
     }
 
+    /** Catatan buka/kunci terakhir kelompok + tanggal adalah "buka" (hari sedang dibuka ulang). */
+    private static function sedangDibuka($groupingId, string $tanggal): bool
+    {
+        return TransactionLockHistory::where('transaction_loan_officer_grouping_id', $groupingId)
+            ->where('tanggal', $tanggal)
+            ->whereIn('aksi', [TransactionLockHistory::AKSI_BUKA, TransactionLockHistory::AKSI_KUNCI])
+            ->latest('id')->value('aksi') === TransactionLockHistory::AKSI_BUKA;
+    }
+
+    /**
+     * Log isi buka kunci (mas 2026-12-04): tiap angsuran / pinjaman / pemutihan yang
+     * ditulis ke hari yang sedang dibuka ulang dicatat satu baris "ubah", sampai hari
+     * itu dikunci lagi. Hari yang belum pernah dikunci = input harian biasa, tidak
+     * dicatat. Dipanggil event model SESUDAH bukaOtomatis, jadi perubahan pemicu buka
+     * ikut tercatat. `$isi` closure: nama nasabah baru dicari kalau memang dicatat.
+     */
+    public static function catatUbah($groupingId, $tanggal, \Closure $isi): void
+    {
+        $user = auth()->user();
+        if (!$groupingId || !$tanggal || !$user?->employee) {
+            return;
+        }
+        $tgl = \Carbon\Carbon::parse($tanggal)->toDateString();
+        if (!self::sedangDibuka($groupingId, $tgl)) {
+            return;
+        }
+        TransactionLockHistory::create([
+            'transaction_loan_officer_grouping_id' => $groupingId,
+            'tanggal' => $tgl,
+            'aksi' => TransactionLockHistory::AKSI_UBAH,
+            'user_id' => $user->employee->id,
+            'alasan' => $isi(),
+        ]);
+    }
+
+    /** Alur lama: TTD kasir ulang di hari yang pernah dibuka menutup riwayatnya. */
+    public static function catatKunciLama($groupingId, string $tanggal, int $employeeId): void
+    {
+        if (!self::sedangDibuka($groupingId, $tanggal)) {
+            return;
+        }
+        TransactionLockHistory::create([
+            'transaction_loan_officer_grouping_id' => $groupingId,
+            'tanggal' => $tanggal,
+            'aksi' => TransactionLockHistory::AKSI_KUNCI,
+            'user_id' => $employeeId,
+        ]);
+    }
+
+    /** Riwayat buka - ubah - kunci satu kelompok + tanggal, urut waktu (ikon log Rekap 1). */
+    public static function riwayat($groupingId, string $tanggal): array
+    {
+        return TransactionLockHistory::with('pelaku:id,nama_karyawan')
+            ->where('transaction_loan_officer_grouping_id', $groupingId)
+            ->where('tanggal', $tanggal)
+            ->whereIn('aksi', [TransactionLockHistory::AKSI_BUKA, TransactionLockHistory::AKSI_UBAH, TransactionLockHistory::AKSI_KUNCI])
+            ->orderBy('id')->get()
+            ->map(fn($h) => [
+                'aksi' => $h->aksi,
+                'oleh' => $h->pelaku?->nama_karyawan ?? '-',
+                'pada' => $h->created_at?->format('d/m/Y H:i'),
+                'isi' => $h->alasan,
+                'tunai_sebelum' => $h->tunai_sebelum,
+                'tunai_sesudah' => $h->tunai_sesudah,
+            ])->all();
+    }
+
+    /** Teks log satu pinjaman: "Yati (drop Mar 2026)". */
+    public static function labelPinjaman(?\App\Models\TransactionLoan $loan): string
+    {
+        if (!$loan) {
+            return 'pinjaman ?';
+        }
+        $nama = $loan->customer?->nama ?? ('pinjaman #' . $loan->id);
+        return sprintf('%s (drop %s)', $nama, \Carbon\Carbon::parse($loan->drop_date)->translatedFormat('M Y'));
+    }
+
+    public static function rp($n): string
+    {
+        return number_format((int) $n, 0, ',', '.');
+    }
+
     /** Tanggal alur lama yang dibuka otomatis di permintaan ini, menunggu disegarkan. */
     private static array $segarkan = [];
 

@@ -222,6 +222,16 @@ class TransactionDailyRecapController extends Controller
     return app(ClosingHarianController::class)->kunci($closing->fresh());
   }
 
+  /** Ikon log Rekap 1: riwayat buka - ubah - kunci satu kelompok + tanggal (JSON). */
+  public function riwayat_kunci(Request $request)
+  {
+    $val = $request->validate(['id' => ['required', 'integer'], 'date' => ['required', 'date']]);
+    $grouping = TransactionLoanOfficerGrouping::findOrFail($val['id']);
+    abort_unless(AppHelper::bolehAksesKelompok($grouping), 403, AppHelper::PESAN_BUKAN_WILAYAH);
+
+    return response()->json(\App\Helpers\Gembok::riwayat($grouping->id, Carbon::parse($val['date'])->toDateString()));
+  }
+
   /**
    * Buka kunci kelompok di Rekap 1.
    * Khusus superuser atau user dengan izin can-edit.
@@ -470,6 +480,8 @@ class TransactionDailyRecapController extends Controller
           'daily_kasir_approval' => $sekarang,
           'daily_kasir_approval_user' => $kasir,
         ]);
+        // Hari yang pernah dibuka: TTD ulang menutup riwayatnya (log di Rekap 1).
+        \App\Helpers\Gembok::catatKunciLama($grouping->id, $date, $kasir);
       });
     } catch (\Throwable $e) {
       return redirect()->back()->withErrors(AppHelper::pesanGagal($e, $e->getMessage()));

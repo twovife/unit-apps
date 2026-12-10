@@ -20,7 +20,20 @@ import {
 } from "@/shadcn/ui/popover";
 
 // Kantor tutup = branches.isactive 0 / false.
-const tutup = (b) => b && (b.isactive === 0 || b.isactive === false || b.isactive === '0');
+export const tutup = (b) => b && (b.isactive === 0 || b.isactive === false || b.isactive === '0');
+
+/** Pindah kantor aktif (dipakai combobox ini & palet Ctrl+Shift+K). */
+export const pindahKantor = (daftar, branchId) => {
+    // Muat ulang data kantor bisa lama: toast berputar sampai selesai, lalu
+    // pesan server ("Cabang aktif berhasil diubah.") muncul lewat layout.
+    const tujuan = daftar.find((b) => b.id.toString() === branchId.toString());
+    const t = toast.loading(`Pindah ke ${tujuan?.unit ?? 'cabang lain'}…`);
+    router.post(route('set-branch'), { branch_id: branchId }, {
+        preserveState: false,
+        preserveScroll: true,
+        onFinish: () => toast.dismiss(t),
+    });
+};
 
 export default function GlobalBranchFilter({ compact = false }) {
     const { auth } = usePage().props;
@@ -33,15 +46,7 @@ export default function GlobalBranchFilter({ compact = false }) {
 
     const handleChange = (branchId) => {
         setOpen(false);
-        // Muat ulang data kantor bisa lama: toast berputar sampai selesai, lalu
-        // pesan server ("Cabang aktif berhasil diubah.") muncul lewat layout.
-        const tujuan = globalFilter.allowed_branches.find((b) => b.id.toString() === branchId.toString());
-        const t = toast.loading(`Pindah ke ${tujuan?.unit ?? 'cabang lain'}…`);
-        router.post(route('set-branch'), { branch_id: branchId }, {
-            preserveState: false,
-            preserveScroll: true,
-            onFinish: () => toast.dismiss(t),
-        });
+        pindahKantor(globalFilter.allowed_branches, branchId);
     };
 
     const activeBranch = globalFilter.allowed_branches.find(

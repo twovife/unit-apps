@@ -3,13 +3,15 @@ import dayjs from 'dayjs';
 
 import SearchComponent from '@/Components/shadcn/SearchComponent';
 import FilterBar from '@/Components/FilterBar';
-import { usePage } from '@inertiajs/react';
+import { router, usePage } from '@inertiajs/react';
+import useMuatDrawer from '@/Hooks/useMuatDrawer';
+import { FilterAngsuranContext } from './FilterAngsuran';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/shadcn/ui/sheet';
 import { Popover, PopoverContent, PopoverTrigger } from '@/shadcn/ui/popover';
 import AngsuranTable from './Components/AngsuranTable';
 import BukuStorting from './Components/BukuStorting';
 import { Button } from '@/shadcn/ui/button';
-import { BookOpen, FilterIcon } from 'lucide-react';
+import { BookOpen, ChevronLeft, ChevronRight, FilterIcon } from 'lucide-react';
 import AngsuranTableMobile from './Components/AngsuranTableMobile';
 import { Input } from '@/shadcn/ui/input';
 import BukuStortingMobile from './Components/BukuStortingMobile';
@@ -46,6 +48,38 @@ const Angsuran = ({
     setStortingBuka(false);
     setSorot(null);
     requestAnimationFrame(() => setSorot(dayjs(d).format('YYYY-MM-DD')));
+  };
+
+  // Drawer storting desktop: geser bulan (prev/next) di dalam drawer. Bulan halaman =
+  // data halaman; bulan lain dimuat dari buku_angsuran_json. Klik nama bulan =
+  // pakai bulan itu sebagai filter halaman (mas 2026-12-05).
+  const [bulanLihat, setBulanLihat] = useState(server_filter.month);
+  const bulanLain = type === 'desktop' && stortingBuka && bulanLihat !== server_filter.month;
+  const { isi: isiLain, galat: galatLain } = useMuatDrawer(
+    bulanLain,
+    route('pinjaman.buku_angsuran_json'),
+    {
+      kelompok: server_filter.kelompok,
+      hari: server_filter.hari,
+      month: bulanLihat,
+      ...(server_filter.branch_id ? { branch_id: server_filter.branch_id } : {}),
+      ...(server_filter.wilayah ? { wilayah: server_filter.wilayah } : {}),
+    },
+    `${server_filter.kelompok}|${server_filter.hari}|${bulanLihat}|${server_filter.branch_id}`,
+    { muatUlangSesudahSimpan: true },
+  );
+  const geserBulan = (n) => setBulanLihat((b) => dayjs(`${b}-01`).add(n, 'month').format('YYYY-MM'));
+  const pakaiBulan = () => {
+    setStortingBuka(false);
+    if (bulanLihat === server_filter.month) return;
+    router.get(window.location.pathname, {
+      ...Object.fromEntries(new URLSearchParams(window.location.search)),
+      month: bulanLihat,
+    });
+  };
+  const bukaStorting = (o) => {
+    if (o) setBulanLihat(server_filter.month);
+    setStortingBuka(o);
   };
 
   const canFilterUnit =
@@ -144,7 +178,7 @@ const Angsuran = ({
           {/* Tombol utama halaman ini - dibuat menonjol (isi biru, teks putih). */}
           <Button
             type="button"
-            onClick={() => setStortingBuka(true)}
+            onClick={() => bukaStorting(true)}
             className="gap-1 font-semibold text-white shadow-sm bg-sky-600 hover:bg-sky-700"
           >
             <BookOpen className="w-4 h-4" />
@@ -154,22 +188,47 @@ const Angsuran = ({
         {type === 'mobile' && <AngsuranTableMobile dateOfWeek={dateOfWeek} datas={datas} />}
         {type === 'desktop' && <AngsuranTable dateOfWeek={dateOfWeek} datas={datas} sorot={sorot} atasKepala="top-[6.5rem]" />}
 
-        <Sheet open={stortingBuka} onOpenChange={setStortingBuka}>
+        <Sheet open={stortingBuka} onOpenChange={bukaStorting}>
           <SheetContent side="right" className="flex flex-col w-full p-0 sm:max-w-5xl lg:max-w-none">
             <SheetHeader className="px-5 py-4 border-b pr-14 shrink-0">
               <SheetTitle>Buku Storting</SheetTitle>
               <SheetDescription>
                 Kelompok {server_filter.kelompok}
                 {server_filter.hari ? ` · ${server_filter.hari}` : ''}
-                {server_filter.tanggal ? ` · ${server_filter.tanggal}` : server_filter.month ? ` · ${server_filter.month}` : ''}
+                {type === 'mobile' && server_filter.tanggal ? ` · ${server_filter.tanggal}` : ''}
               </SheetDescription>
+              {type === 'desktop' && (
+                <div className="flex items-center gap-1 pt-1">
+                  <Button type="button" variant="outline" size="icon" className="w-8 h-8" onClick={() => geserBulan(-1)} title="Bulan sebelumnya">
+                    <ChevronLeft className="w-4 h-4" />
+                  </Button>
+                  <button
+                    type="button"
+                    onClick={pakaiBulan}
+                    title="Pakai bulan ini sebagai filter halaman"
+                    className="px-3 h-8 text-sm font-semibold capitalize rounded-md text-sky-700 bg-sky-50 border border-sky-200 hover:bg-sky-100"
+                  >
+                    {dayjs(`${bulanLihat}-01`).format('MMMM YYYY')}
+                  </button>
+                  <Button type="button" variant="outline" size="icon" className="w-8 h-8" onClick={() => geserBulan(1)} title="Bulan berikutnya">
+                    <ChevronRight className="w-4 h-4" />
+                  </Button>
+                </div>
+              )}
             </SheetHeader>
             <div className="flex-1 min-h-0 p-3 overflow-auto scrollbar-thin">
               {type === 'mobile' && (
                 <BukuStortingMobile dateOfWeek={dateOfWeek} datas={datas} sirkulasi={sirkulasi} />
               )}
-              {type === 'desktop' && (
+              {type === 'desktop' && !bulanLain && (
                 <BukuStorting dateOfWeek={dateOfWeek} datas={datas} sirkulasi={sirkulasi} pas onKlikTanggal={keTanggal} />
+              )}
+              {bulanLain && galatLain && <div className="text-sm text-red-600">{galatLain}</div>}
+              {bulanLain && !isiLain && !galatLain && <div className="text-sm text-slate-500 animate-pulse">Memuat…</div>}
+              {bulanLain && isiLain && (
+                <FilterAngsuranContext.Provider value={isiLain.server_filter}>
+                  <BukuStorting dateOfWeek={isiLain.dateOfWeek} datas={isiLain.datas} sirkulasi={isiLain.sirkulasi} pas />
+                </FilterAngsuranContext.Provider>
               )}
             </div>
           </SheetContent>

@@ -492,16 +492,27 @@ const AngsuranTable = ({ dateOfWeek, datas, sorot: sorotProp = null, diDrawer = 
   };
   useLayoutEffect(pulihkan, []);
 
-  // Kotak isi setinggi sisa layar (di bawah header sticky), supaya batang geser
-  // samping selalu kelihatan di bawah layar, bukan di ujung tabel. Di drawer tidak.
-  const [tinggiAtas, setTinggiAtas] = useState(null);
+  // Kotak isi mengisi sisa layar di bawah posisinya, supaya halaman tidak ikut
+  // menggulir (satu gulir saja, bukan dua) dan batang geser samping selalu di
+  // bawah layar. Di drawer tidak. Minimal 320px: layar pendek, halaman boleh gulir sedikit.
+  const [tinggiKotak, setTinggiKotak] = useState(null);
   useLayoutEffect(() => {
-    if (diDrawer || !kepala.current) return;
-    const ukur = () => setTinggiAtas((parseFloat(getComputedStyle(kepala.current).top) || 0) + kepala.current.offsetHeight);
+    if (diDrawer || !badan.current) return;
+    const ukur = () => {
+      const el = badan.current;
+      if (!el) return;
+      const atas = el.getBoundingClientRect().top + window.scrollY;
+      const bawah = document.documentElement.scrollHeight - (atas + el.offsetHeight);
+      setTinggiKotak(Math.max(320, Math.floor(window.innerHeight - atas - Math.max(0, bawah))));
+    };
     ukur();
     const ro = new ResizeObserver(ukur);
-    ro.observe(kepala.current);
-    return () => ro.disconnect();
+    ro.observe(document.body);
+    window.addEventListener('resize', ukur);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', ukur);
+    };
   }, [diDrawer]);
   useEffect(() => {
     const lepasAwal = router.on("before", (e) => {
@@ -562,9 +573,9 @@ const AngsuranTable = ({ dateOfWeek, datas, sorot: sorotProp = null, diDrawer = 
   const th = "px-2 py-2 text-[11px] font-semibold text-slate-600 whitespace-nowrap";
 
   return (
-    // Gulir atas-bawah ikut HALAMAN (seperti daftar angsuran HP) - tidak ada
-    // gulir kedua. Header = tabel terpisah yang sticky di bawah navbar; isi =
-    // kotak yang hanya menggulir ke samping, gesernya disalin ke header.
+    // Satu gulir: kotak isi setinggi sisa layar (lihat tinggiKotak), halaman
+    // tidak ikut menggulir. Header = tabel terpisah di atas kotak; geser
+    // samping kotak disalin ke header. Di drawer: gulir ikut drawer.
     // Kolom kiri beku di keduanya.
     <div className="relative border rounded-lg">
       <div ref={kepala} className={`sticky z-20 overflow-hidden rounded-t-lg ${atasKepala ?? (diDrawer ? 'top-0' : 'top-14')} bg-slate-100`}>
@@ -638,8 +649,8 @@ const AngsuranTable = ({ dateOfWeek, datas, sorot: sorotProp = null, diDrawer = 
       <div
         ref={badan}
         onScroll={samakanGeser}
-        style={tinggiAtas ? { maxHeight: `calc(100dvh - ${tinggiAtas}px)` } : undefined}
-        className={`${tinggiAtas ? "overflow-auto overscroll-x-contain" : "overflow-x-auto overscroll-x-contain"} scrollbar-thin scrollbar-track-transparent scrollbar-thumb-slate-400/40`}
+        style={tinggiKotak ? { maxHeight: tinggiKotak } : undefined}
+        className={`${tinggiKotak ? "overflow-auto overscroll-x-contain" : "overflow-x-auto overscroll-x-contain"} scrollbar-thin scrollbar-track-transparent scrollbar-thumb-slate-400/40`}
       >
         <Table className="w-full text-xs table-fixed" style={{ minWidth: lebarMin }}>
           {colgroup}

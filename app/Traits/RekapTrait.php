@@ -390,6 +390,8 @@ trait RekapTrait
         'rekap_status' => $thisDailyRecap ? true : false,
         'status_approve_kepala' => $status_kepala,
         'status_approve_kasir' => $status_kasir,
+        // Ikon log di samping kunci: hari ini pernah dibuka (terkunci lagi atau belum).
+        'ada_log' => $dibuka->has($item->id),
         'dibuka' => !$status_kasir && ($h = $dibuka->get($item->id)) ? [
           'oleh' => $h->pelaku?->nama_karyawan ?? '-',
           'pada' => $h->created_at?->format('d/m H:i'),

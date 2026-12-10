@@ -93,6 +93,36 @@ class TransactionLoan extends Model
     static::deleting(function (self $loan) {
       \App\Helpers\Gembok::bukaOtomatis(self::kelompokSaatDrop($loan), $loan->drop_date, 'hapus pinjaman #' . $loan->id);
     });
+
+    // Log isi buka kunci (Gembok::catatUbah), sesudah bukaOtomatis di atas.
+    $label = fn(self $l) => \App\Helpers\Gembok::labelPinjaman($l);
+    $rp = fn($n) => \App\Helpers\Gembok::rp($n);
+    static::creating(fn(self $l) => \App\Helpers\Gembok::catatUbah($l->transaction_loan_officer_grouping_id, $l->drop_date,
+      fn() => sprintf('%s pinjaman baru drop %s', $label($l), $rp($l->nominal_drop))));
+    static::updating(function (self $l) use ($label, $rp) {
+      $kolom = ['status' => 'status', 'nominal_drop' => 'drop', 'drop_date' => 'tanggal drop', 'transaction_loan_officer_grouping_id' => 'kelompok'];
+      $ubah = array_intersect_key($l->getDirty(), $kolom);
+      if (!$ubah) {
+        return;
+      }
+      $isi = fn() => $label($l) . ' ubah ' . implode(', ', array_map(function ($k) use ($l, $kolom, $rp) {
+        $tampil = fn($v) => match ($k) {
+          'nominal_drop' => $rp($v),
+          'drop_date' => \Carbon\Carbon::parse($v)->format('d-m-Y'),
+          'transaction_loan_officer_grouping_id' => 'k' . (\App\Models\TransactionLoanOfficerGrouping::find($v)?->kelompok ?? $v),
+          default => (string) $v,
+        };
+        return sprintf('%s %s jadi %s', $kolom[$k], $tampil($l->getOriginal($k)), $tampil($l->{$k}));
+      }, array_keys($ubah)));
+      $lama = [self::kelompokSaatDrop($l, true), \Carbon\Carbon::parse($l->getOriginal('drop_date'))->toDateString()];
+      $baru = [self::kelompokSaatDrop($l), \Carbon\Carbon::parse($l->drop_date)->toDateString()];
+      \App\Helpers\Gembok::catatUbah($lama[0], $lama[1], $isi);
+      if ($baru != $lama) {
+        \App\Helpers\Gembok::catatUbah($baru[0], $baru[1], $isi);
+      }
+    });
+    static::deleting(fn(self $l) => \App\Helpers\Gembok::catatUbah(self::kelompokSaatDrop($l), $l->drop_date,
+      fn() => sprintf('%s hapus pinjaman drop %s', $label($l), $rp($l->nominal_drop))));
     // Alur lama: tanggal yang barusan dibuka otomatis -> rekapnya disegarkan sesudah tertulis.
     $segarkan = function (self $loan) {
       \App\Helpers\Gembok::segarkanSesudahTulis(self::kelompokSaatDrop($loan, true), $loan->getOriginal('drop_date'));

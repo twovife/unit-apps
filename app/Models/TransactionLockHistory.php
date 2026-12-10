@@ -25,6 +25,8 @@ class TransactionLockHistory extends Model
     public const AKSI_TARGET = 'target';
     /** ACC KM dijalankan otomatis saat kunci kasir (hari belum dicek KM). */
     public const AKSI_ACC_OTOMATIS = 'acc_auto';
+    /** Satu perubahan (angsuran / pinjaman / pemutihan) selama hari itu dibuka: isinya di `alasan`. */
+    public const AKSI_UBAH = 'ubah';
 
     protected $fillable = [
         'transaction_daily_closing_id',

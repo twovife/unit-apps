@@ -53,6 +53,32 @@ class TransactionLoanInstalment extends Model
       self::bukaKunci($angsuran->transaction_loan_officer_grouping_id, $angsuran->transaction_date, 'hapus angsuran #' . $angsuran->id, $angsuran->nominal);
     });
 
+    // Log isi buka kunci (Gembok::catatUbah): sesudah bukaKunci di atas, jadi
+    // perubahan yang membuka kunci ikut tercatat.
+    $label = fn(self $a) => \App\Helpers\Gembok::labelPinjaman($a->loan);
+    $rp = fn($n) => \App\Helpers\Gembok::rp($n);
+    static::creating(fn(self $a) => \App\Helpers\Gembok::catatUbah($a->transaction_loan_officer_grouping_id, $a->transaction_date,
+      fn() => sprintf('%s tambah angsuran %s', $label($a), $rp($a->nominal))));
+    static::updating(function (self $a) use ($label, $rp) {
+      if (!$a->isDirty(['nominal', 'transaction_date', 'transaction_loan_officer_grouping_id'])) {
+        return;
+      }
+      $gLama = $a->getOriginal('transaction_loan_officer_grouping_id');
+      $tLama = \Carbon\Carbon::parse($a->getOriginal('transaction_date'))->toDateString();
+      $tBaru = \Carbon\Carbon::parse($a->transaction_date)->toDateString();
+      if ($gLama == $a->transaction_loan_officer_grouping_id && $tLama === $tBaru) {
+        \App\Helpers\Gembok::catatUbah($gLama, $tLama,
+          fn() => sprintf('%s ubah angsuran %s jadi %s', $label($a), $rp($a->getOriginal('nominal')), $rp($a->nominal)));
+        return;
+      }
+      \App\Helpers\Gembok::catatUbah($gLama, $tLama,
+        fn() => sprintf('%s pindah angsuran %s ke %s', $label($a), $rp($a->getOriginal('nominal')), \Carbon\Carbon::parse($tBaru)->format('d-m-Y')));
+      \App\Helpers\Gembok::catatUbah($a->transaction_loan_officer_grouping_id, $tBaru,
+        fn() => sprintf('%s pindah angsuran %s dari %s', $label($a), $rp($a->nominal), \Carbon\Carbon::parse($tLama)->format('d-m-Y')));
+    });
+    static::deleting(fn(self $a) => \App\Helpers\Gembok::catatUbah($a->transaction_loan_officer_grouping_id, $a->transaction_date,
+      fn() => sprintf('%s hapus angsuran %s', $label($a), $rp($a->nominal))));
+
     // Alur lama: tanggal yang barusan dibuka otomatis -> rekapnya disegarkan sesudah tertulis.
     $segarkan = function (self $angsuran) {
       \App\Helpers\Gembok::segarkanSesudahTulis($angsuran->getOriginal('transaction_loan_officer_grouping_id'), $angsuran->getOriginal('transaction_date'));

@@ -45,7 +45,7 @@ import TombolPasangAplikasi from './TombolPasangAplikasi';
 
 const SidebarSubMenuSection = ({ icon: Icon, title, items }) => {
   return (
-    <div className="mt-2 first:mt-0">
+    <div className="mt-2 first:mt-0" data-cari-grup={title}>
       <div className="flex items-center gap-2 px-2 py-1.5 text-xs font-semibold text-slate-500 uppercase tracking-wider">
         {Icon && <Icon className="size-3.5 shrink-0 text-slate-400" />}
         <span className="truncate">{title}</span>

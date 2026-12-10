@@ -15,9 +15,11 @@ use Illuminate\Support\Facades\Log;
  *  - NIK tujuan sudah terdaftar (nasabah B): pinjaman pindah ke rekening B di kelompok +
  *    hari tagih yang sama; belum ada -> rekening baru untuk B (salinan rekening lama:
  *    no anggota, domisili, dst.).
- *  - NIK tujuan belum terdaftar, nasabah asal HANYA punya pinjaman ini: NIK-nya diganti.
- *  - NIK tujuan belum terdaftar, nasabah asal punya pinjaman lain: nasabah baru (nama bisa
- *    diubah) + rekening salinan, hanya pinjaman ini yang pindah.
+ *  - NIK tujuan belum terdaftar, nasabah asal HANYA punya pinjaman ini: NIK-nya diganti
+ *    (nama ikut diganti kalau diisi lain).
+ *  - NIK tujuan belum terdaftar, nasabah asal punya pinjaman lain: nasabah baru + rekening
+ *    salinan, hanya pinjaman ini yang pindah. Nama WAJIB diisi, tidak diambil dari nasabah
+ *    asal - ini orang lain (mas 2026-12-10).
  * Sesudahnya: rekening asal kosong -> dihapus; nasabah asal tanpa rekening -> dihapus.
  *
  * Rantai data: transaction_customers <- transaction_manage_customers <- transaction_loans
@@ -66,7 +68,7 @@ class GantiNasabah
             'asal' => ['id' => $a?->id, 'nama' => $a?->nama, 'nik' => $a?->nik, 'rekening_id' => $asal->id, 'jumlah_pinjaman' => $pinjamanA],
             'tujuan' => $b
                 ? ['id' => $b->id, 'nama' => $b->nama, 'nik' => $b->nik, 'rekening_id' => $tujuan?->id, 'nomor_anggota' => $tujuan?->nomor_anggota]
-                : ($aksi === 'baru' ? ['id' => null, 'nama' => trim((string) ($namaBaru ?: $a?->nama)), 'nik' => $nik, 'rekening_id' => null] : null),
+                : ($aksi === 'baru' ? ['id' => null, 'nama' => trim((string) $namaBaru), 'nik' => $nik, 'rekening_id' => null] : null),
             'buat_rekening' => $aksi === 'baru' || ($aksi === 'pindah' && !$tujuan),
             'hapus_rekening_asal' => $hapusRekening,
             'hapus_nasabah_asal' => $hapusNasabah,
@@ -91,8 +93,14 @@ class GantiNasabah
             $r = self::rencana($loan, $nik, $namaBaru);
             $asal = TransactionManageCustomer::findOrFail($r['asal']['rekening_id']);
 
+            $nama = trim((string) $namaBaru);
+            if ($r['aksi'] === 'baru' && $nama === '') {
+                throw new \RuntimeException('Nama nasabah baru wajib diisi.');
+            }
             if ($r['aksi'] === 'ganti_nik') {
-                TransactionCustomer::whereKey($r['asal']['id'])->update(['nik' => $nik, 'updated_at' => now()]);
+                TransactionCustomer::whereKey($r['asal']['id'])
+                    ->update(['nik' => $nik, 'updated_at' => now()] + ($nama !== '' ? ['nama' => $nama] : []));
+                $r['nama_baru'] = $nama !== '' && $nama !== $r['asal']['nama'] ? $nama : null;
             } else {
                 $customerId = $r['tujuan']['id'] ?? TransactionCustomer::create([
                     'nama' => $r['tujuan']['nama'],

@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import dayjs from 'dayjs';
 import { router, usePage } from '@inertiajs/react';
-import { Check, Lock, LockOpen, PanelRightOpen, X } from 'lucide-react';
+import axios from 'axios';
+import { Check, Lock, LockOpen, PanelRightOpen, ScrollText, X } from 'lucide-react';
 import { angka, useModeRibuan } from '@/lib/modeAngka';
 import { Button } from '@/shadcn/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shadcn/ui/dialog';
@@ -161,6 +162,17 @@ const TableRekapKasir = ({ datas = [], bacaSaja = false, onKlikKelompok = null, 
   const [barisBukaKunci, setBarisBukaKunci] = useState(null);
   const [alasanBuka, setAlasanBuka] = useState('');
   const [prosesBuka, setProsesBuka] = useState(false);
+  // Ikon log di samping kunci: riwayat buka - ubah - kunci hari itu (null = memuat).
+  const [logBaris, setLogBaris] = useState(null);
+  const [logIsi, setLogIsi] = useState(null);
+  const bukaLog = (r) => {
+    setLogBaris(r);
+    setLogIsi(null);
+    axios
+      .get(route('kasir.rekap.riwayat_kunci'), { params: { id: r.id, date: r.tanggal } })
+      .then((res) => setLogIsi(res.data))
+      .catch(() => setLogIsi([]));
+  };
 
   // Superuser / can-edit yang boleh membuka kunci rekap
   const bolehBukaKunci = Boolean(
@@ -298,6 +310,7 @@ const TableRekapKasir = ({ datas = [], bacaSaja = false, onKlikKelompok = null, 
               ))}
               {onKunci && (
                 <td className="px-2 py-1 text-center">
+                  <div className="inline-flex items-center gap-1">
                   {r.type != 'daily' ? null : r.status_approve_kasir ? (
                     bolehBukaKunci ? (
                       <button
@@ -339,6 +352,17 @@ const TableRekapKasir = ({ datas = [], bacaSaja = false, onKlikKelompok = null, 
                       Kunci
                     </button>
                   )}
+                  {r.type == 'daily' && r.ada_log && (
+                    <button
+                      type="button"
+                      onClick={() => bukaLog(r)}
+                      title="Log buka kunci"
+                      className="inline-flex items-center justify-center w-7 h-7 rounded-md text-amber-700 bg-amber-50 border border-amber-300 hover:bg-amber-100 cursor-pointer"
+                    >
+                      <ScrollText className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                  </div>
                   {r.dibuka && (
                     <div title={r.dibuka.alasan ?? ''} className="mt-0.5 text-[10px] leading-tight text-amber-700 whitespace-nowrap">
                       Dibuka {r.dibuka.oleh} · {r.dibuka.pada}
@@ -439,6 +463,59 @@ const TableRekapKasir = ({ datas = [], bacaSaja = false, onKlikKelompok = null, 
             {prosesBuka ? 'Membuka...' : 'Buka Kunci'}
           </Button>
         </DialogFooter>
+      </DialogContent>
+    </Dialog>
+
+    {/* Log buka kunci: buka -> perubahan -> kunci lagi, urut waktu. */}
+    <Dialog open={!!logBaris} onOpenChange={(o) => !o && setLogBaris(null)}>
+      <DialogContent className="max-w-lg">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <ScrollText className="w-5 h-5 text-amber-600" />
+            Log Buka Kunci
+          </DialogTitle>
+          <DialogDescription>
+            Kelompok <strong className="text-slate-900">{logBaris?.kelompok}</strong>,{' '}
+            <strong className="text-slate-900">{logBaris?.tanggal ? dayjs(logBaris.tanggal).format('dddd, DD MMMM YYYY') : ''}</strong>
+          </DialogDescription>
+        </DialogHeader>
+        <div className="max-h-[60dvh] overflow-y-auto text-sm">
+          {logIsi === null ? (
+            <p className="py-4 text-center text-slate-400 animate-pulse">Memuat…</p>
+          ) : logIsi.length === 0 ? (
+            <p className="py-4 text-center text-slate-500">Belum ada log.</p>
+          ) : (
+            <ol className="space-y-1.5">
+              {logIsi.map((h, i) =>
+                h.aksi === 'ubah' ? (
+                  <li key={i} className="flex gap-2 pl-6">
+                    <span className="flex-1 text-slate-800">{h.isi}</span>
+                    <span className="text-xs text-slate-400 whitespace-nowrap">{h.oleh} · {h.pada}</span>
+                  </li>
+                ) : (
+                  <li
+                    key={i}
+                    className={`flex items-start gap-2 p-2 rounded-md ${h.aksi === 'buka' ? 'bg-amber-50 text-amber-900' : 'bg-slate-100 text-slate-800'}`}
+                  >
+                    {h.aksi === 'buka' ? <LockOpen className="w-4 h-4 mt-0.5 shrink-0" /> : <Lock className="w-4 h-4 mt-0.5 shrink-0" />}
+                    <div className="flex-1">
+                      <div className="font-semibold">
+                        {h.aksi === 'buka' ? 'Dibuka' : 'Dikunci'} {h.oleh} · {h.pada}
+                      </div>
+                      {h.isi && <div className="text-xs">{h.isi}</div>}
+                      {h.aksi === 'buka' && h.tunai_sebelum != null && (
+                        <div className="text-xs">Tunai saat dibuka {angka(h.tunai_sebelum)}</div>
+                      )}
+                      {h.aksi === 'kunci' && h.tunai_sesudah != null && (
+                        <div className="text-xs">Tunai saat dikunci {angka(h.tunai_sesudah)}</div>
+                      )}
+                    </div>
+                  </li>
+                ),
+              )}
+            </ol>
+          )}
+        </div>
       </DialogContent>
     </Dialog>
     </>

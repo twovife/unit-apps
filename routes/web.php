@@ -307,6 +307,8 @@ Route::middleware('auth')->group(function () {
           Route::get('/pratinjau-kunci', "pratinjau_kunci")->name('pratinjau_kunci');
           Route::post('/kunci-hari', "kunci_hari")->name('kunci_hari');
           Route::post('/buka-kunci', "buka_kunci")->name('buka_kunci');
+          // Ikon log di samping kunci Rekap 1: riwayat buka - ubah - kunci (JSON).
+          Route::get('/riwayat-kunci', "riwayat_kunci")->name('riwayat_kunci');
           Route::post('/ceklist-kepala', "ceklist_kepala")->name('ceklist_kepala');
           // JSON detail per kelompok untuk drawer di Rekap 1 (tabel Global).
           Route::get('/permantri-json', "rekap_permantri_json")->name('rekap_permantri_json');
