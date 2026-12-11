@@ -248,13 +248,29 @@ class Gembok
         if (!self::sedangDibuka($groupingId, $tgl)) {
             return;
         }
+        $hasil = $isi();
         TransactionLockHistory::create([
             'transaction_loan_officer_grouping_id' => $groupingId,
             'tanggal' => $tgl,
             'aksi' => TransactionLockHistory::AKSI_UBAH,
             'user_id' => $user->employee->id,
-            'alasan' => $isi(),
+            'alasan' => is_array($hasil) ? json_encode($hasil) : $hasil,
         ]);
+    }
+
+    /**
+     * Isi satu baris log "ubah" (mas 2026-12-11): tabel Diubah | Nasabah | Tgl Drop | Perubahan.
+     * $nominal bertanda: efek ke tanggal itu (hapus = minus, tambah = plus).
+     */
+    public static function ubahIsi(string $diubah, ?\App\Models\TransactionLoan $loan, int $nominal, ?string $ket = null): array
+    {
+        return [
+            'diubah' => $diubah,
+            'nasabah' => $loan?->customer?->nama ?? ($loan ? 'pinjaman #' . $loan->id : '?'),
+            'drop' => $loan?->drop_date ? \Carbon\Carbon::parse($loan->drop_date)->toDateString() : null,
+            'nominal' => $nominal,
+            'ket' => $ket,
+        ];
     }
 
     /** Alur lama: TTD kasir ulang di hari yang pernah dibuka menutup riwayatnya. */
@@ -283,20 +299,12 @@ class Gembok
                 'aksi' => $h->aksi,
                 'oleh' => $h->pelaku?->nama_karyawan ?? '-',
                 'pada' => $h->created_at?->format('d/m/Y H:i'),
-                'isi' => $h->alasan,
+                // Baris "ubah" baru = JSON (ubahIsi); baris lama = teks.
+                'isi' => $h->aksi === TransactionLockHistory::AKSI_UBAH && str_starts_with((string) $h->alasan, '{')
+                    ? json_decode($h->alasan, true) : $h->alasan,
                 'tunai_sebelum' => $h->tunai_sebelum,
                 'tunai_sesudah' => $h->tunai_sesudah,
             ])->all();
-    }
-
-    /** Teks log satu pinjaman: "Yati (drop Mar 2026)". */
-    public static function labelPinjaman(?\App\Models\TransactionLoan $loan): string
-    {
-        if (!$loan) {
-            return 'pinjaman ?';
-        }
-        $nama = $loan->customer?->nama ?? ('pinjaman #' . $loan->id);
-        return sprintf('%s (drop %s)', $nama, \Carbon\Carbon::parse($loan->drop_date)->translatedFormat('M Y'));
     }
 
     public static function rp($n): string

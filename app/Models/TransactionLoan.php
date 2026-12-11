@@ -95,17 +95,20 @@ class TransactionLoan extends Model
     });
 
     // Log isi buka kunci (Gembok::catatUbah), sesudah bukaOtomatis di atas.
-    $label = fn(self $l) => \App\Helpers\Gembok::labelPinjaman($l);
     $rp = fn($n) => \App\Helpers\Gembok::rp($n);
+    // Drop yang dihitung rekap = pinjaman status success; selain itu efeknya 0.
+    $efek = fn(self $l, bool $lama = false) => ($lama ? $l->getOriginal('status') : $l->status) === 'success'
+      ? (int) ($lama ? $l->getOriginal('nominal_drop') : $l->nominal_drop) : 0;
     static::creating(fn(self $l) => \App\Helpers\Gembok::catatUbah($l->transaction_loan_officer_grouping_id, $l->drop_date,
-      fn() => sprintf('%s pinjaman baru drop %s', $label($l), $rp($l->nominal_drop))));
-    static::updating(function (self $l) use ($label, $rp) {
+      fn() => \App\Helpers\Gembok::ubahIsi($l->status === 'success' ? 'Tambah Drop' : 'Tambah Pengajuan', $l, $efek($l),
+        $l->status === 'success' ? null : 'pengajuan ' . $rp($l->nominal_drop))));
+    static::updating(function (self $l) use ($rp, $efek) {
       $kolom = ['status' => 'status', 'nominal_drop' => 'drop', 'drop_date' => 'tanggal drop', 'transaction_loan_officer_grouping_id' => 'kelompok'];
       $ubah = array_intersect_key($l->getDirty(), $kolom);
       if (!$ubah) {
         return;
       }
-      $isi = fn() => $label($l) . ' ubah ' . implode(', ', array_map(function ($k) use ($l, $kolom, $rp) {
+      $ket = fn() => implode(', ', array_map(function ($k) use ($l, $kolom, $rp) {
         $tampil = fn($v) => match ($k) {
           'nominal_drop' => $rp($v),
           'drop_date' => \Carbon\Carbon::parse($v)->format('d-m-Y'),
@@ -116,13 +119,20 @@ class TransactionLoan extends Model
       }, array_keys($ubah)));
       $lama = [self::kelompokSaatDrop($l, true), \Carbon\Carbon::parse($l->getOriginal('drop_date'))->toDateString()];
       $baru = [self::kelompokSaatDrop($l), \Carbon\Carbon::parse($l->drop_date)->toDateString()];
-      \App\Helpers\Gembok::catatUbah($lama[0], $lama[1], $isi);
-      if ($baru != $lama) {
-        \App\Helpers\Gembok::catatUbah($baru[0], $baru[1], $isi);
+      // Efek bertanda per tanggal: sama tempat = selisih; pindah = minus di asal, plus di tujuan.
+      if ($baru == $lama) {
+        \App\Helpers\Gembok::catatUbah($lama[0], $lama[1],
+          fn() => \App\Helpers\Gembok::ubahIsi('Ubah Drop', $l, $efek($l) - $efek($l, true), $ket()));
+        return;
       }
+      \App\Helpers\Gembok::catatUbah($lama[0], $lama[1],
+        fn() => \App\Helpers\Gembok::ubahIsi('Pindah Drop', $l, -$efek($l, true), $ket()));
+      \App\Helpers\Gembok::catatUbah($baru[0], $baru[1],
+        fn() => \App\Helpers\Gembok::ubahIsi('Pindah Drop', $l, $efek($l), $ket()));
     });
     static::deleting(fn(self $l) => \App\Helpers\Gembok::catatUbah(self::kelompokSaatDrop($l), $l->drop_date,
-      fn() => sprintf('%s hapus pinjaman drop %s', $label($l), $rp($l->nominal_drop))));
+      fn() => \App\Helpers\Gembok::ubahIsi($l->status === 'success' ? 'Hapus Drop' : 'Hapus Pengajuan', $l, -$efek($l),
+        $l->status === 'success' ? null : 'pengajuan ' . $rp($l->nominal_drop))));
     // Alur lama: tanggal yang barusan dibuka otomatis -> rekapnya disegarkan sesudah tertulis.
     $segarkan = function (self $loan) {
       \App\Helpers\Gembok::segarkanSesudahTulis(self::kelompokSaatDrop($loan, true), $loan->getOriginal('drop_date'));

@@ -85,11 +85,11 @@ class TransactionLoanInstalment extends Model
 
     // Log isi buka kunci (Gembok::catatUbah): sesudah bukaKunci di atas, jadi
     // perubahan yang membuka kunci ikut tercatat.
-    $label = fn(self $a) => \App\Helpers\Gembok::labelPinjaman($a->loan);
+    $isi = fn(self $a, string $diubah, int $nominal, ?string $ket = null) => \App\Helpers\Gembok::ubahIsi($diubah, $a->loan, $nominal, $ket);
     $rp = fn($n) => \App\Helpers\Gembok::rp($n);
     static::creating(fn(self $a) => \App\Helpers\Gembok::catatUbah($a->transaction_loan_officer_grouping_id, $a->transaction_date,
-      fn() => sprintf('%s tambah angsuran %s', $label($a), $rp($a->nominal))));
-    static::updating(function (self $a) use ($label, $rp) {
+      fn() => $isi($a, 'Tambah Angsuran', (int) $a->nominal)));
+    static::updating(function (self $a) use ($isi, $rp) {
       if (!$a->isDirty(['nominal', 'transaction_date', 'transaction_loan_officer_grouping_id'])) {
         return;
       }
@@ -98,16 +98,17 @@ class TransactionLoanInstalment extends Model
       $tBaru = \Carbon\Carbon::parse($a->transaction_date)->toDateString();
       if ($gLama == $a->transaction_loan_officer_grouping_id && $tLama === $tBaru) {
         \App\Helpers\Gembok::catatUbah($gLama, $tLama,
-          fn() => sprintf('%s ubah angsuran %s jadi %s', $label($a), $rp($a->getOriginal('nominal')), $rp($a->nominal)));
+          fn() => $isi($a, 'Ubah Angsuran', (int) $a->nominal - (int) $a->getOriginal('nominal'),
+            $rp($a->getOriginal('nominal')) . ' jadi ' . $rp($a->nominal)));
         return;
       }
       \App\Helpers\Gembok::catatUbah($gLama, $tLama,
-        fn() => sprintf('%s pindah angsuran %s ke %s', $label($a), $rp($a->getOriginal('nominal')), \Carbon\Carbon::parse($tBaru)->format('d-m-Y')));
+        fn() => $isi($a, 'Pindah Angsuran', -(int) $a->getOriginal('nominal'), 'ke ' . \Carbon\Carbon::parse($tBaru)->format('d-m-Y')));
       \App\Helpers\Gembok::catatUbah($a->transaction_loan_officer_grouping_id, $tBaru,
-        fn() => sprintf('%s pindah angsuran %s dari %s', $label($a), $rp($a->nominal), \Carbon\Carbon::parse($tLama)->format('d-m-Y')));
+        fn() => $isi($a, 'Pindah Angsuran', (int) $a->nominal, 'dari ' . \Carbon\Carbon::parse($tLama)->format('d-m-Y')));
     });
     static::deleting(fn(self $a) => \App\Helpers\Gembok::catatUbah($a->transaction_loan_officer_grouping_id, $a->transaction_date,
-      fn() => sprintf('%s hapus angsuran %s', $label($a), $rp($a->nominal))));
+      fn() => $isi($a, 'Hapus Angsuran', -(int) $a->nominal)));
 
     // Alur lama: tanggal yang barusan dibuka otomatis -> rekapnya disegarkan sesudah tertulis.
     $segarkan = function (self $angsuran) {

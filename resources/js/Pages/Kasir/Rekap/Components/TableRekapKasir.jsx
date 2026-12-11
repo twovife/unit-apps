@@ -155,6 +155,54 @@ const IsianSel = ({ r, k, kolom, kuning = false }) => {
   );
 };
 
+/**
+ * Riwayat kunci -> blok: tiap "kunci" / "buka" satu blok; baris "ubah" masuk ke blok buka
+ * terakhir. Buka otomatis saat hari sudah terbuka (atau yang langsung disusul barisnya
+ * sendiri) tidak jadi blok/teks dobel; log lama tanpa baris "ubah" tampil sebagai teks.
+ */
+const blokLog = (log) => {
+  const blok = [];
+  const otomatis = (t) => typeof t === 'string' && t.startsWith('Dibuka otomatis');
+  // Log lama (teks) dipecah ke kolom sebisanya:
+  // "Yati (drop Des 2026) hapus angsuran 65.000" -> Hapus Angsuran | Yati | Des 2026 | -65.000.
+  const kolom = (t) => {
+    const teks = String(t ?? '').replace(/^Dibuka otomatis: /, '');
+    const p = teks.match(/^(.*?) \(drop ([^)]+)\) (.*)$/);
+    const aksi = p ? p[3] : teks;
+    const m = aksi.match(/^(tambah|hapus|ubah|pindah) (angsuran|pemutihan|pinjaman)\b.*?(?:Rp )?([\d.]+)/i);
+    const besar = (x) => x.charAt(0).toUpperCase() + x.slice(1).toLowerCase();
+    const n = m ? Number(m[3].replace(/\./g, '')) : null;
+    return {
+      diubah: m ? `${besar(m[1])} ${m[2].toLowerCase() === 'pinjaman' ? 'Drop' : besar(m[2])}` : besar(aksi),
+      nasabah: p ? p[1] : '-',
+      drop: p ? p[2] : null,
+      nominal: m && /^hapus$/i.test(m[1]) ? -n : m && /^tambah$/i.test(m[1]) ? n : null,
+      ket: m && /^(ubah|pindah)$/i.test(m[1]) ? aksi : null,
+    };
+  };
+  log.forEach((h, i) => {
+    const disusulUbah = log[i + 1]?.aksi === 'ubah';
+    const akhir = blok[blok.length - 1];
+    if (h.aksi === 'ubah') {
+      const r = typeof h.isi === 'string' ? kolom(h.isi) : h.isi;
+      if (akhir?.aksi === 'buka') akhir.rows.push(r);
+      else blok.push({ aksi: 'buka', oleh: h.oleh, pada: h.pada, rows: [r] });
+      return;
+    }
+    if (h.aksi === 'buka' && akhir?.aksi === 'buka') {
+      if (!disusulUbah) akhir.rows.push(kolom(h.isi));
+      return;
+    }
+    const b = { ...h, alasan: h.isi, rows: [] };
+    if (h.aksi === 'buka' && otomatis(h.isi)) {
+      b.alasan = 'Dibuka otomatis';
+      if (!disusulUbah) b.rows.push(kolom(h.isi));
+    }
+    blok.push(b);
+  });
+  return blok;
+};
+
 const TableRekapKasir = ({ datas = [], bacaSaja = false, onKlikKelompok = null, onKlikStorting = null, onKlikDrop = null, onKunci = null }) => {
   const { auth, server_filter } = usePage().props;
   const hariIni = dayjs().format('YYYY-MM-DD');
@@ -466,53 +514,66 @@ const TableRekapKasir = ({ datas = [], bacaSaja = false, onKlikKelompok = null, 
       </DialogContent>
     </Dialog>
 
-    {/* Log buka kunci: buka -> perubahan -> kunci lagi, urut waktu. */}
+    {/* Log perubahan: blok kunci / buka, tiap blok buka berisi tabel perubahan sampai dikunci lagi. */}
     <Dialog open={!!logBaris} onOpenChange={(o) => !o && setLogBaris(null)}>
-      <DialogContent className="max-w-lg">
+      <DialogContent className="max-w-2xl">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <ScrollText className="w-5 h-5 text-amber-600" />
-            Log Buka Kunci
+            Log Perubahan
           </DialogTitle>
           <DialogDescription>
             Kelompok <strong className="text-slate-900">{logBaris?.kelompok}</strong>,{' '}
             <strong className="text-slate-900">{logBaris?.tanggal ? dayjs(logBaris.tanggal).format('dddd, DD MMMM YYYY') : ''}</strong>
           </DialogDescription>
         </DialogHeader>
-        <div className="max-h-[60dvh] overflow-y-auto text-sm">
+        <div className="max-h-[65dvh] overflow-y-auto text-sm">
           {logIsi === null ? (
             <p className="py-4 text-center text-slate-400 animate-pulse">Memuat…</p>
           ) : logIsi.length === 0 ? (
             <p className="py-4 text-center text-slate-500">Belum ada log.</p>
           ) : (
-            <ol className="space-y-1.5">
-              {logIsi.map((h, i) =>
-                h.aksi === 'ubah' ? (
-                  <li key={i} className="flex gap-2 pl-6">
-                    <span className="flex-1 text-slate-800">{h.isi}</span>
-                    <span className="text-xs text-slate-400 whitespace-nowrap">{h.oleh} · {h.pada}</span>
-                  </li>
-                ) : (
-                  <li
-                    key={i}
-                    className={`flex items-start gap-2 p-2 rounded-md ${h.aksi === 'buka' ? 'bg-amber-50 text-amber-900' : 'bg-slate-100 text-slate-800'}`}
-                  >
-                    {h.aksi === 'buka' ? <LockOpen className="w-4 h-4 mt-0.5 shrink-0" /> : <Lock className="w-4 h-4 mt-0.5 shrink-0" />}
-                    <div className="flex-1">
-                      <div className="font-semibold">
-                        {h.aksi === 'buka' ? 'Dibuka' : 'Dikunci'} {h.oleh} · {h.pada}
-                      </div>
-                      {h.isi && <div className="text-xs">{h.isi}</div>}
-                      {h.aksi === 'buka' && h.tunai_sebelum != null && (
-                        <div className="text-xs">Tunai saat dibuka {angka(h.tunai_sebelum)}</div>
-                      )}
-                      {h.aksi === 'kunci' && h.tunai_sesudah != null && (
-                        <div className="text-xs">Tunai saat dikunci {angka(h.tunai_sesudah)}</div>
-                      )}
-                    </div>
-                  </li>
-                ),
-              )}
+            <ol className="space-y-2">
+              {blokLog(logIsi).map((b, i) => (
+                <li key={i} className={`p-2.5 rounded-md ${b.aksi === 'buka' ? 'bg-amber-50 text-amber-900' : 'bg-slate-100 text-slate-800'}`}>
+                  <div className="flex items-center gap-2 font-semibold">
+                    {b.aksi === 'buka' ? <LockOpen className="w-4 h-4 shrink-0" /> : <Lock className="w-4 h-4 shrink-0" />}
+                    {b.aksi === 'buka' ? 'Dibuka' : 'Dikunci'} {b.oleh} · {b.pada}
+                  </div>
+                  <div className="pl-6 text-xs">
+                    {b.alasan && <div>{b.alasan}</div>}
+                    {b.aksi === 'buka' && b.tunai_sebelum != null && <div>Tunai saat dibuka {angka(b.tunai_sebelum)}</div>}
+                    {b.aksi === 'kunci' && b.tunai_sesudah != null && <div>Tunai saat dikunci {angka(b.tunai_sesudah)}</div>}
+                  </div>
+                  {b.aksi === 'buka' && b.rows.length > 0 && (
+                    <table className="w-full mt-2 text-xs bg-white border rounded border-amber-200">
+                      <thead className="text-slate-600 bg-amber-100/60">
+                        <tr>
+                          <th className="px-2 py-1 text-left">Diubah</th>
+                          <th className="px-2 py-1 text-left">Nasabah</th>
+                          <th className="px-2 py-1 text-left whitespace-nowrap">Tgl Drop</th>
+                          <th className="px-2 py-1 text-right">Perubahan</th>
+                        </tr>
+                      </thead>
+                      <tbody className="text-slate-800">
+                        {b.rows.map((r, j) => (
+                            <tr key={j} className="border-t border-amber-100">
+                              <td className="px-2 py-1 whitespace-nowrap">
+                                {r.diubah}
+                                {r.ket && <div className="text-[10px] text-slate-500">{r.ket}</div>}
+                              </td>
+                              <td className="px-2 py-1">{r.nasabah}</td>
+                              <td className="px-2 py-1 whitespace-nowrap">{!r.drop ? '-' : /^\d{4}-\d{2}-\d{2}$/.test(r.drop) ? dayjs(r.drop).format('DD-MM-YYYY') : r.drop}</td>
+                              <td className={`px-2 py-1 text-right whitespace-nowrap font-medium ${r.nominal < 0 ? 'text-rose-600' : r.nominal > 0 ? 'text-emerald-700' : ''}`}>
+                                {r.nominal == null ? '-' : `${r.nominal > 0 ? '+' : ''}${angka(r.nominal)}`}
+                              </td>
+                            </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </li>
+              ))}
             </ol>
           )}
         </div>

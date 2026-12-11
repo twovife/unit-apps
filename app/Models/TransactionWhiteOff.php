@@ -25,10 +25,10 @@ class TransactionWhiteOff extends Model
     static::deleting(fn(self $w) => $buka($w, 'hapus'));
 
     // Log isi buka kunci (Gembok::catatUbah), sesudah $buka di atas.
-    $catat = fn(self $w, string $aksi) => \App\Helpers\Gembok::catatUbah($w->transaction_loan_officer_grouping_id, $w->transaction_date,
-      fn() => sprintf('%s %s pemutihan %s', \App\Helpers\Gembok::labelPinjaman($w->transaction_loan), $aksi, \App\Helpers\Gembok::rp($w->nominal)));
-    static::creating(fn(self $w) => $catat($w, 'tambah'));
-    static::deleting(fn(self $w) => $catat($w, 'hapus'));
+    $catat = fn(self $w, string $diubah, int $tanda) => \App\Helpers\Gembok::catatUbah($w->transaction_loan_officer_grouping_id, $w->transaction_date,
+      fn() => \App\Helpers\Gembok::ubahIsi($diubah, $w->transaction_loan, $tanda * (int) $w->nominal));
+    static::creating(fn(self $w) => $catat($w, 'Tambah Pemutihan', 1));
+    static::deleting(fn(self $w) => $catat($w, 'Hapus Pemutihan', -1));
   }
 
 
