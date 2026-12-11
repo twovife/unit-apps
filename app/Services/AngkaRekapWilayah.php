@@ -468,7 +468,9 @@ class AngkaRekapWilayah
      * Sumber dan saringannya sama persis dengan dropBulan() yang per kantor —
      * transaction_loans, status success, nominal_drop, disaring drop_date —
      * supaya persen di Rekap 2 dan di Rekap Sirkulasi Wilayah tidak pernah
-     * bertengkar. Ditembolok 6 jam, berkunci daftar kelompok + bulan.
+     * bertengkar. TIDAK ditembolok (mas 2026-12-11): drop susulan bertanggal mundur
+     * (kasir membetulkan bulan lama) harus langsung terlihat; kuerinya kecil
+     * (kelompok satu kantor, satu bulan).
      *
      * @param  array<int>  $gid
      * @return array<int, int> grouping_id => jumlah drop
@@ -479,21 +481,16 @@ class AngkaRekapWilayah
             return [];
         }
 
-        sort($gid);
-        $kunci = 'rekap_wilayah:drop_kelompok:' . md5(implode(',', $gid)) . ":$periode";
+        $akhir = Carbon::parse($periode)->endOfMonth()->toDateString();
 
-        return Cache::remember($kunci, now()->addHours(6), function () use ($gid, $periode) {
-            $akhir = Carbon::parse($periode)->endOfMonth()->toDateString();
-
-            return TransactionLoan::whereIn('transaction_loan_officer_grouping_id', $gid)
-                ->where('status', 'success')
-                ->whereBetween('drop_date', [$periode, $akhir])
-                ->groupBy('transaction_loan_officer_grouping_id')
-                ->selectRaw('transaction_loan_officer_grouping_id AS g, SUM(nominal_drop) AS n')
-                ->toBase()->get()
-                ->mapWithKeys(fn ($r) => [(int) $r->g => (int) $r->n])
-                ->all();
-        });
+        return TransactionLoan::whereIn('transaction_loan_officer_grouping_id', $gid)
+            ->where('status', 'success')
+            ->whereBetween('drop_date', [$periode, $akhir])
+            ->groupBy('transaction_loan_officer_grouping_id')
+            ->selectRaw('transaction_loan_officer_grouping_id AS g, SUM(nominal_drop) AS n')
+            ->toBase()->get()
+            ->mapWithKeys(fn ($r) => [(int) $r->g => (int) $r->n])
+            ->all();
     }
 
     private static function dropBulan(int $wilayah, string $periode): array
