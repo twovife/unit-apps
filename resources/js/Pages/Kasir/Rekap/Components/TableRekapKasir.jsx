@@ -172,6 +172,34 @@ const blokLog = (log) => {
     const m = aksi.match(/^(tambah|hapus|ubah|pindah) (angsuran|pemutihan|pinjaman)\b.*?(?:Rp )?([\d.]+)/i);
     const besar = (x) => x.charAt(0).toUpperCase() + x.slice(1).toLowerCase();
     const n = m ? Number(m[3].replace(/\./g, '')) : null;
+    const rpAngka = (x) => Number(String(x).replace(/\./g, ''));
+    const dasar = { nasabah: p ? p[1] : '-', drop: p ? p[2] : null };
+    // "pinjaman baru drop 500.000" (tambah pinjaman).
+    const baru = aksi.match(/^pinjaman baru drop ([\d.]+)/i);
+    if (baru) return { ...dasar, diubah: 'Tambah Drop', nominal: rpAngka(baru[1]), ket: null };
+    // "ubah drop 0 jadi 500.000, status gagal jadi success": efek = drop yang dihitung rekap
+    // (status success) sesudah - sebelum. Hanya status tanpa nominal / pindah tanggal: tidak bisa dihitung.
+    if (/^ubah (drop|status|tanggal drop|kelompok) /i.test(aksi)) {
+      const d = aksi.match(/(?:^ubah |, )drop ([\d.]+) jadi ([\d.]+)/i);
+      const st = aksi.match(/status (\S+) jadi (\S+)/i);
+      const pindah = /tanggal drop|kelompok/i.test(aksi);
+      let nominal = null;
+      if (!pindah && d) {
+        const [a, b] = [rpAngka(d[1]), rpAngka(d[2])];
+        nominal = st ? (st[2] === 'success' ? b : 0) - (st[1] === 'success' ? a : 0) : b - a;
+      }
+      // Ditulis ulang seperti log baru: status dulu, sisanya dalam kurung.
+      const sts = (x) => (x === 'success' ? 'sukses' : x);
+      const tg = aksi.match(/tanggal drop (\S+) jadi (\S+)/i);
+      const kl = aksi.match(/kelompok (\S+) jadi (\S+)/i);
+      const lain = [
+        d && `Drop ${d[1]} => ${d[2]}`,
+        tg && `Tgl drop ${tg[1]} => ${tg[2]}`,
+        kl && `Kelompok ${kl[1]} => ${kl[2]}`,
+      ].filter(Boolean).join(', ');
+      const ket = st ? `${sts(st[1])} jadi ${sts(st[2])}${lain ? ` (${lain})` : ''}` : lain || aksi;
+      return { ...dasar, diubah: 'Ubah Drop', nominal, ket };
+    }
     return {
       diubah: m ? `${besar(m[1])} ${m[2].toLowerCase() === 'pinjaman' ? 'Drop' : besar(m[2])}` : besar(aksi),
       nasabah: p ? p[1] : '-',
@@ -549,6 +577,7 @@ const TableRekapKasir = ({ datas = [], bacaSaja = false, onKlikKelompok = null, 
                     <table className="w-full mt-2 text-xs bg-white border rounded border-amber-200">
                       <thead className="text-slate-600 bg-amber-100/60">
                         <tr>
+                          <th className="w-8 px-2 py-1 text-right">No</th>
                           <th className="px-2 py-1 text-left">Diubah</th>
                           <th className="px-2 py-1 text-left">Nasabah</th>
                           <th className="px-2 py-1 text-left whitespace-nowrap">Tgl Drop</th>
@@ -558,9 +587,10 @@ const TableRekapKasir = ({ datas = [], bacaSaja = false, onKlikKelompok = null, 
                       <tbody className="text-slate-800">
                         {b.rows.map((r, j) => (
                             <tr key={j} className="border-t border-amber-100">
-                              <td className="px-2 py-1 whitespace-nowrap">
+                              <td className="px-2 py-1 text-right text-slate-500 align-top">{j + 1}</td>
+                              <td className="px-2 py-1">
                                 {r.diubah}
-                                {r.ket && <div className="text-[10px] text-slate-500">{r.ket}</div>}
+                                {r.ket && <span className="text-slate-500"> {r.ket}</span>}
                               </td>
                               <td className="px-2 py-1">{r.nasabah}</td>
                               <td className="px-2 py-1 whitespace-nowrap">{!r.drop ? '-' : /^\d{4}-\d{2}-\d{2}$/.test(r.drop) ? dayjs(r.drop).format('DD-MM-YYYY') : r.drop}</td>

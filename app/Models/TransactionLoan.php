@@ -108,15 +108,24 @@ class TransactionLoan extends Model
       if (!$ubah) {
         return;
       }
-      $ket = fn() => implode(', ', array_map(function ($k) use ($l, $kolom, $rp) {
-        $tampil = fn($v) => match ($k) {
-          'nominal_drop' => $rp($v),
-          'drop_date' => \Carbon\Carbon::parse($v)->format('d-m-Y'),
-          'transaction_loan_officer_grouping_id' => 'k' . (\App\Models\TransactionLoanOfficerGrouping::find($v)?->kelompok ?? $v),
-          default => (string) $v,
-        };
-        return sprintf('%s %s jadi %s', $kolom[$k], $tampil($l->getOriginal($k)), $tampil($l->{$k}));
-      }, array_keys($ubah)));
+      // Status dulu, sisanya dalam kurung (mas 2026-12-11): "gagal jadi sukses (Drop 0 => 500.000)".
+      $ket = function () use ($l, $ubah, $rp) {
+        $status = fn($v) => $v === 'success' ? 'sukses' : (string) $v;
+        $kel = fn($v) => 'k' . (\App\Models\TransactionLoanOfficerGrouping::find($v)?->kelompok ?? $v);
+        $tgl = fn($v) => \Carbon\Carbon::parse($v)->format('d-m-Y');
+        $lain = array_filter([
+          isset($ubah['nominal_drop']) ? 'Drop ' . $rp($l->getOriginal('nominal_drop')) . ' => ' . $rp($l->nominal_drop) : null,
+          isset($ubah['drop_date']) ? 'Tgl drop ' . $tgl($l->getOriginal('drop_date')) . ' => ' . $tgl($l->drop_date) : null,
+          isset($ubah['transaction_loan_officer_grouping_id'])
+            ? 'Kelompok ' . $kel($l->getOriginal('transaction_loan_officer_grouping_id')) . ' => ' . $kel($l->transaction_loan_officer_grouping_id) : null,
+        ]);
+        $lain = implode(', ', $lain);
+        if (!isset($ubah['status'])) {
+          return $lain;
+        }
+        $st = $status($l->getOriginal('status')) . ' jadi ' . $status($l->status);
+        return $lain ? "$st ($lain)" : $st;
+      };
       $lama = [self::kelompokSaatDrop($l, true), \Carbon\Carbon::parse($l->getOriginal('drop_date'))->toDateString()];
       $baru = [self::kelompokSaatDrop($l), \Carbon\Carbon::parse($l->drop_date)->toDateString()];
       // Efek bertanda per tanggal: sama tempat = selisih; pindah = minus di asal, plus di tujuan.
