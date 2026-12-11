@@ -474,8 +474,14 @@ const AngsuranTable = ({ dateOfWeek, datas, sorot: sorotProp = null, diDrawer = 
   // sticky top. Posisi gesernya disamakan dengan kotak isi.
   const kepala = useRef(null);
   const badan = useRef(null);
-  const samakanGeser = () => {
-    if (kepala.current && badan.current) kepala.current.scrollLeft = badan.current.scrollLeft;
+  // Batang geser samping = kotak terpisah yang menempel di bawah layar (geser), bukan
+  // batang bawaan kotak isi yang baru kelihatan di ujung tabel. Ketiganya disamakan.
+  const geser = useRef(null);
+  const samakanGeser = (dari = badan.current) => {
+    if (!dari) return;
+    [kepala.current, badan.current, geser.current].forEach((el) => {
+      if (el && el !== dari && el.scrollLeft !== dari.scrollLeft) el.scrollLeft = dari.scrollLeft;
+    });
   };
 
   // Posisi geser (x tabel, y halaman) tetap sesudah input apa pun: banyak dialog bayar /
@@ -486,44 +492,28 @@ const AngsuranTable = ({ dateOfWeek, datas, sorot: sorotProp = null, diDrawer = 
     const g = posisiTerakhir;
     if (!g || g.path !== window.location.pathname || !badan.current) return;
     badan.current.scrollLeft = g.x;
-    badan.current.scrollTop = g.yKotak;
     samakanGeser();
     window.scrollTo(0, g.y);
   };
   useLayoutEffect(pulihkan, []);
 
-  // Kotak isi mengisi sisa layar di bawah posisinya, supaya halaman tidak ikut
-  // menggulir (satu gulir saja, bukan dua) dan batang geser samping selalu di
-  // bawah layar. Di drawer tidak. Minimal 320px: layar pendek, halaman boleh gulir sedikit.
-  const [tinggiKotak, setTinggiKotak] = useState(null);
+  // Seperti mobile (mas 2026-12-11): SATU gulir tegak = halaman. Gulir ke bawah, filter &
+  // judul naik keluar layar, kepala tabel menempel di bawah navbar. Lebar isi untuk
+  // batang geser samping yang menempel di bawah layar.
+  const [lebarIsi, setLebarIsi] = useState(0);
   useLayoutEffect(() => {
     if (diDrawer || !badan.current) return;
-    const ukur = () => {
-      const el = badan.current;
-      if (!el) return;
-      const kotak = el.getBoundingClientRect();
-      const atas = kotak.top + window.scrollY;
-      // Isi di bawah kotak = sampai anak terakhir <main> + padding bawahnya. Jangan pakai
-      // tinggi dokumen: <main> min-h layar, ruang kosongnya ikut terhitung -> kotak mengecil
-      // sendiri tiap ukur (kotak 320px, sisa layar kosong).
-      const main = el.closest('main');
-      const akhir = main?.lastElementChild?.getBoundingClientRect().bottom ?? kotak.bottom;
-      const bawah = Math.max(0, akhir - kotak.bottom) + (main ? parseFloat(getComputedStyle(main).paddingBottom) : 0);
-      setTinggiKotak(Math.max(320, Math.floor(window.innerHeight - atas - bawah)));
-    };
+    const ukur = () => badan.current && setLebarIsi(badan.current.scrollWidth);
     ukur();
     const ro = new ResizeObserver(ukur);
-    ro.observe(document.body);
-    window.addEventListener('resize', ukur);
-    return () => {
-      ro.disconnect();
-      window.removeEventListener('resize', ukur);
-    };
+    ro.observe(badan.current);
+    if (badan.current.firstElementChild) ro.observe(badan.current.firstElementChild);
+    return () => ro.disconnect();
   }, [diDrawer]);
   useEffect(() => {
     const lepasAwal = router.on("before", (e) => {
       if (e.detail.visit.method !== "get" && !e.detail.visit.preserveState && badan.current) {
-        posisiTerakhir = { path: window.location.pathname, x: badan.current.scrollLeft, yKotak: badan.current.scrollTop, y: window.scrollY };
+        posisiTerakhir = { path: window.location.pathname, x: badan.current.scrollLeft, y: window.scrollY };
       }
     });
     const lepasAkhir = router.on("finish", () => {
@@ -579,8 +569,7 @@ const AngsuranTable = ({ dateOfWeek, datas, sorot: sorotProp = null, diDrawer = 
   const th = "px-2 py-2 text-[11px] font-semibold text-slate-600 whitespace-nowrap";
 
   return (
-    // Satu gulir: kotak isi setinggi sisa layar (lihat tinggiKotak), halaman
-    // tidak ikut menggulir. Header = tabel terpisah di atas kotak; geser
+    // Satu gulir tegak (halaman). Header = tabel terpisah di atas kotak; geser
     // samping kotak disalin ke header. Di drawer: gulir ikut drawer.
     // Kolom kiri beku di keduanya.
     <div className="relative border rounded-lg">
@@ -654,9 +643,8 @@ const AngsuranTable = ({ dateOfWeek, datas, sorot: sorotProp = null, diDrawer = 
 
       <div
         ref={badan}
-        onScroll={samakanGeser}
-        style={tinggiKotak ? { maxHeight: tinggiKotak } : undefined}
-        className={`${tinggiKotak ? "overflow-auto overscroll-x-contain" : "overflow-x-auto overscroll-x-contain"} scrollbar-thin scrollbar-track-transparent scrollbar-thumb-slate-400/40`}
+        onScroll={(e) => samakanGeser(e.currentTarget)}
+        className={`overflow-x-auto overscroll-x-contain ${diDrawer ? "scrollbar-thin scrollbar-track-transparent scrollbar-thumb-slate-400/40" : "[scrollbar-width:none] [&::-webkit-scrollbar]:hidden"}`}
       >
         <Table className="w-full text-xs table-fixed" style={{ minWidth: lebarMin }}>
           {colgroup}
@@ -844,6 +832,15 @@ const AngsuranTable = ({ dateOfWeek, datas, sorot: sorotProp = null, diDrawer = 
         </TableBody>
         </Table>
       </div>
+      {!diDrawer && (
+        <div
+          ref={geser}
+          onScroll={(e) => samakanGeser(e.currentTarget)}
+          className="sticky bottom-0 z-20 overflow-x-auto bg-white/90 scrollbar-thin scrollbar-track-transparent scrollbar-thumb-slate-400/60"
+        >
+          <div style={{ width: lebarIsi, height: 1 }} />
+        </div>
+      )}
 
       {gantiNik && <DialogGantiNik key={gantiNik.id} n={gantiNik} onClosed={() => setGantiNik(null)} />}
       <Action
