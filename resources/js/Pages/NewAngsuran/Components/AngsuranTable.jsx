@@ -501,9 +501,15 @@ const AngsuranTable = ({ dateOfWeek, datas, sorot: sorotProp = null, diDrawer = 
     const ukur = () => {
       const el = badan.current;
       if (!el) return;
-      const atas = el.getBoundingClientRect().top + window.scrollY;
-      const bawah = document.documentElement.scrollHeight - (atas + el.offsetHeight);
-      setTinggiKotak(Math.max(320, Math.floor(window.innerHeight - atas - Math.max(0, bawah))));
+      const kotak = el.getBoundingClientRect();
+      const atas = kotak.top + window.scrollY;
+      // Isi di bawah kotak = sampai anak terakhir <main> + padding bawahnya. Jangan pakai
+      // tinggi dokumen: <main> min-h layar, ruang kosongnya ikut terhitung -> kotak mengecil
+      // sendiri tiap ukur (kotak 320px, sisa layar kosong).
+      const main = el.closest('main');
+      const akhir = main?.lastElementChild?.getBoundingClientRect().bottom ?? kotak.bottom;
+      const bawah = Math.max(0, akhir - kotak.bottom) + (main ? parseFloat(getComputedStyle(main).paddingBottom) : 0);
+      setTinggiKotak(Math.max(320, Math.floor(window.innerHeight - atas - bawah)));
     };
     ukur();
     const ro = new ResizeObserver(ukur);
